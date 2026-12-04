@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { addToCart, getCartCount, readCart } from "../lib/cart";
 import {
+  isStripeCheckoutProductId,
   storeCategoryOrder,
   storeProducts,
   type StoreProduct,
@@ -26,6 +27,57 @@ export function StorefrontCatalog({
 }: StorefrontCatalogProps) {
   const [activeCategory, setActiveCategory] = useState<(typeof storeCategoryOrder)[number]>("All");
   const [cartCount, setCartCount] = useState(0);
+  const [soldOut, setSoldOut] = useState<ReadonlySet<string>>(new Set());
+  const [buying, setBuying] = useState<string | null>(null);
+  const [buyError, setBuyError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const unavailable = new Set<string>();
+      await Promise.all(
+        products
+          .filter((product) => isStripeCheckoutProductId(product.id))
+          .map(async (product) => {
+            const response = await fetch(
+              `/api/store/availability?productId=${encodeURIComponent(product.id)}`,
+            ).catch(() => null);
+            if (!response?.ok) return;
+            const data = (await response.json()) as { available?: boolean | null };
+            if (data.available === false) unavailable.add(product.id);
+          }),
+      );
+      if (!cancelled && unavailable.size > 0) setSoldOut(unavailable);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [products]);
+
+  const buyNow = async (productId: string) => {
+    setBuying(productId);
+    setBuyError(null);
+    try {
+      const response = await fetch("/api/store/checkout", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ productId }),
+      });
+      const data = (await response.json()) as { url?: string; message?: string };
+      if (response.ok && data.url) {
+        window.location.assign(data.url);
+        return;
+      }
+      setBuyError(data.message ?? "Checkout could not be started. Please try again.");
+      if (response.status === 409) {
+        setSoldOut((current) => new Set([...current, productId]));
+      }
+    } catch {
+      setBuyError("Checkout could not be started. Please try again.");
+    } finally {
+      setBuying(null);
+    }
+  };
 
   useEffect(() => {
     const syncCart = () => setCartCount(getCartCount(readCart()));
@@ -121,6 +173,21 @@ export function StorefrontCatalog({
                   >
                     {product.actionLabel}
                   </Link>
+                ) : isStripeCheckoutProductId(product.id) ? (
+                  soldOut.has(product.id) ? (
+                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+                      Sold out
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={buying === product.id}
+                      onClick={() => buyNow(product.id)}
+                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
+                    >
+                      {buying === product.id ? "Starting…" : "Buy now"}
+                    </button>
+                  )
                 ) : (
                   <button
                     type="button"
@@ -138,6 +205,12 @@ export function StorefrontCatalog({
           </article>
         ))}
       </div>
+
+      {buyError ? (
+        <p className="border border-[#deded7] bg-white px-4 py-3 text-sm text-[#111111] lg:col-span-2" role="alert">
+          {buyError}
+        </p>
+      ) : null}
 
       {showCartSummary ? (
         <div className="border border-[#deded7] bg-[#fafaf8] p-5 sm:p-6 lg:col-span-2">

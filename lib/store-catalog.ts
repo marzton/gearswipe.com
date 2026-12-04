@@ -131,3 +131,18 @@ export function findStoreProduct(productId: string) {
   return storeProducts.find((product) => product.id === productId) ?? null;
 }
 
+/**
+ * Products sold through Stripe Checkout with instant license-key delivery.
+ * Every other "buy" product keeps the existing email-form checkout flow.
+ * This list is client-safe; the server enforces the same rule in
+ * lib/stripe-checkout.ts before creating a session.
+ */
+export const stripeCheckoutProductIds: ReadonlyArray<string> = [
+  "windows-11-pro-key",
+  "antivirus-suite",
+];
+
+export function isStripeCheckoutProductId(productId: string) {
+  return stripeCheckoutProductIds.includes(productId);
+}
+

@@ -114,6 +114,35 @@ export const articles = sqliteTable("gearswipe_articles", {
   updatedAt: updatedAt(),
 });
 
+/**
+ * License key pool for Stripe-delivered digital products. One row per key;
+ * `status` moves available -> sold exactly once, enforced by the conditional
+ * claim update in lib/license-pool.ts. Keys are loaded by operators only —
+ * never seed demo keys.
+ */
+export const licenseKeys = sqliteTable("gearswipe_license_keys", {
+  id: generatedId(),
+  productId: text("product_id").notNull(),
+  keyValue: text("key_value").notNull().unique(),
+  status: text("status").notNull().default("available"),
+  orderId: text("order_id"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Store orders created for Stripe Checkout sessions (digital delivery). */
+export const storeOrders = sqliteTable("gearswipe_orders", {
+  id: generatedId(),
+  productId: text("product_id").notNull(),
+  keyId: text("key_id"),
+  amountCents: integer("amount_cents").notNull(),
+  stripeSessionId: text("stripe_session_id").unique(),
+  status: text("status").notNull().default("pending"),
+  buyerEmail: text("buyer_email"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
 export const subscribers = sqliteTable("gearswipe_subscribers", {
   id: generatedId(),
   email: text("email").notNull().unique(),
