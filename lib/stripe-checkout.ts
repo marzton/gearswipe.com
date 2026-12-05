@@ -2,14 +2,17 @@ import Stripe from "stripe";
 
 import {
   claimKeyForOrder,
-  countAvailableKeys,
-  createOrder,
+  createOrderWithReservation,
   attachStripeSession,
   getLicenseKeyById,
+  getLicenseKeyByOrderId,
+  getOrderById,
   getOrderByStripeSessionId,
+  markOrderExpired,
   markOrderFulfilled,
   markOrderFulfillmentFailed,
   markOrderPaid,
+  reservationCutoff,
   type D1Like,
   type StoreOrderRow,
 } from "./license-pool.ts";
@@ -85,10 +88,11 @@ export type StripeClientLike = {
   checkout: {
     sessions: {
       create(params: Stripe.Checkout.SessionCreateParams): Promise<{ id: string; url: string | null }>;
+      expire?(sessionId: string): Promise<unknown>;
     };
   };
   webhooks: {
-    constructEvent(payload: string, signature: string, secret: string): Stripe.Event;
+    constructEventAsync(payload: string, signature: string, secret: string): Promise<Stripe.Event>;
   };
 };
 
@@ -101,7 +105,27 @@ export function createStripeClient(env: StripeEnv = getStripeEnv()): StripeClien
     );
   }
   assertTestModeSecretKey(secretKey);
-  return new Stripe(secretKey) as unknown as StripeClientLike;
+  // Both API routes run on the Cloudflare Edge runtime, which has Fetch
+  // and Web Crypto but no Node HTTP stack or Node crypto. Stripe's
+  // Cloudflare guidance: the Fetch HTTP client for API calls and the
+  // SubtleCrypto provider (with constructEventAsync) for webhook
+  // signature verification.
+  const stripe = new Stripe(secretKey, {
+    httpClient: Stripe.createFetchHttpClient(),
+  });
+  const cryptoProvider = Stripe.createSubtleCryptoProvider();
+  return {
+    checkout: {
+      sessions: {
+        create: (params) => stripe.checkout.sessions.create(params),
+        expire: (sessionId) => stripe.checkout.sessions.expire(sessionId),
+      },
+    },
+    webhooks: {
+      constructEventAsync: (payload, signature, secret) =>
+        stripe.webhooks.constructEventAsync(payload, signature, secret, undefined, cryptoProvider),
+    },
+  };
 }
 
 export function isStripeCheckoutProduct(
@@ -119,10 +143,13 @@ export function buildCheckoutSessionParams(input: {
   product: StoreProduct;
   orderId: string;
   origin: string;
+  /** Unix seconds; the session (and its key reservation) ends here. */
+  sessionExpiresAt?: number;
 }): Stripe.Checkout.SessionCreateParams {
   const { product, orderId, origin } = input;
   return {
     mode: "payment",
+    ...(input.sessionExpiresAt ? { expires_at: input.sessionExpiresAt } : {}),
     line_items: [
       {
         quantity: 1,
@@ -152,9 +179,33 @@ export type CheckoutSessionResult = {
 };
 
 /**
- * Start checkout for one digital product. The pool is checked first: with
- * no available key, no Stripe session is created and the caller surfaces
- * "sold out" instead of taking money that cannot be fulfilled.
+ * How long a Checkout session stays payable. Stripe's minimum is 30
+ * minutes; the key reservation outlives the session by a few minutes so
+ * a payment made at the deadline still finds its key held while the
+ * webhook is in flight.
+ */
+export const CHECKOUT_SESSION_TTL_MINUTES = 30;
+export const CHECKOUT_RESERVATION_TTL_MINUTES = 35;
+
+async function expireStripeSessionQuietly(
+  stripe: StripeClientLike,
+  sessionId: string,
+): Promise<void> {
+  try {
+    await stripe.checkout.sessions.expire?.(sessionId);
+  } catch (error) {
+    console.error("Failed to expire orphaned Stripe session:", sessionId, error);
+  }
+}
+
+/**
+ * Start checkout for one digital product. The order row is created first
+ * through a conditional insert that reserves a key atomically: with no
+ * unreserved key, no order and no Stripe session are created and the
+ * caller surfaces "sold out" instead of taking money that cannot be
+ * fulfilled. The session is bound to the order before its URL is handed
+ * out; if the bind fails, the session is expired again so no payable URL
+ * can outlive its order.
  */
 export async function createCheckoutSessionForProduct(input: {
   db: D1Like;
@@ -173,40 +224,103 @@ export async function createCheckoutSessionForProduct(input: {
     );
   }
 
-  const available = await countAvailableKeys(input.db, product.id);
-  if (available === 0) {
+  const order = await createOrderWithReservation(input.db, {
+    productId: product.id,
+    amountCents: product.priceCents ?? 0,
+    reservedAfter: reservationCutoff(CHECKOUT_RESERVATION_TTL_MINUTES),
+  });
+  if (!order) {
     throw new StripeCheckoutError("sold_out", `${product.name} is sold out.`);
   }
 
-  const order = await createOrder(input.db, {
-    productId: product.id,
-    amountCents: product.priceCents ?? 0,
-  });
+  let session: { id: string; url: string | null };
+  try {
+    session = await input.stripe.checkout.sessions.create(
+      buildCheckoutSessionParams({
+        product,
+        orderId: order.id,
+        origin: input.origin,
+        sessionExpiresAt:
+          Math.floor(Date.now() / 1000) + CHECKOUT_SESSION_TTL_MINUTES * 60,
+      }),
+    );
+  } catch (error) {
+    // No session exists; release the reservation immediately.
+    await markOrderExpired(input.db, order.id);
+    throw error;
+  }
+  if (!session.url) {
+    await expireStripeSessionQuietly(input.stripe, session.id);
+    await markOrderExpired(input.db, order.id);
+    throw new Error("Stripe did not return a Checkout URL.");
+  }
 
-  const session = await input.stripe.checkout.sessions.create(
-    buildCheckoutSessionParams({ product, orderId: order.id, origin: input.origin }),
-  );
-  if (!session.url) throw new Error("Stripe did not return a Checkout URL.");
+  const attached = await attachStripeSession(input.db, order.id, session.id);
+  if (attached === 0) {
+    // The session exists at Stripe but could not be bound to the order;
+    // a payment on it could never be matched by the webhook. Kill the
+    // payable URL and release the reservation instead of returning it.
+    await expireStripeSessionQuietly(input.stripe, session.id);
+    await markOrderExpired(input.db, order.id);
+    throw new Error(
+      `Failed to bind Stripe session ${session.id} to order ${order.id}.`,
+    );
+  }
 
-  await attachStripeSession(input.db, order.id, session.id);
   return { order: { ...order, stripe_session_id: session.id }, sessionId: session.id, url: session.url };
 }
 
 export type FulfillmentResult =
   | { status: "fulfilled"; order: StoreOrderRow; keyValue: string }
   | { status: "fulfillment_failed"; order: StoreOrderRow }
+  | { status: "awaiting_payment"; order: StoreOrderRow }
   | { status: "order_not_found" };
 
 type CompletedSession = {
   id: string;
+  payment_status?: string | null;
+  metadata?: { gearswipe_order_id?: string | null } | null;
   customer_details?: { email?: string | null } | null;
   customer_email?: string | null;
 };
 
 /**
- * Fulfill one paid Checkout session. Idempotent: a duplicate webhook for an
- * already-fulfilled order returns the originally delivered key and never
- * claims a second one. When the pool has run dry between payment and
+ * Resolve the order for a session. Primary key is the session binding;
+ * if that is missing (the bind write was lost after Stripe issued the
+ * session), fall back to the order id carried in the session metadata
+ * and bind the session now — the durable reconciliation path that keeps
+ * a paid session deliverable instead of an acknowledged miss.
+ */
+async function resolveOrderForSession(
+  db: D1Like,
+  session: CompletedSession,
+): Promise<StoreOrderRow | null> {
+  const bound = await getOrderByStripeSessionId(db, session.id);
+  if (bound) return bound;
+
+  const metadataOrderId = session.metadata?.gearswipe_order_id;
+  if (!metadataOrderId) return null;
+
+  const candidate = await getOrderById(db, metadataOrderId);
+  if (!candidate) return null;
+  if (candidate.stripe_session_id === session.id) return candidate;
+  if (candidate.stripe_session_id) return null; // bound to another session
+
+  const attached = await attachStripeSession(db, candidate.id, session.id);
+  if (attached === 0) return null;
+  return { ...candidate, stripe_session_id: session.id };
+}
+
+/**
+ * Fulfill one paid Checkout session. Idempotent: a duplicate webhook for
+ * an already-fulfilled order returns the originally delivered key and
+ * never claims a second one; a delivery retried after a crash between
+ * claiming and marking fulfillment recovers the order's existing
+ * allocation instead of consuming another key. Delivery is gated on the
+ * session actually being paid — checkout.session.completed can arrive
+ * with payment_status "unpaid" for delayed payment methods, in which
+ * case nothing is delivered and the later async_payment_succeeded event
+ * performs the delivery. When the pool has run dry between payment and
  * delivery, the order is marked fulfillment_failed for operator follow-up
  * instead of failing silently.
  */
@@ -214,7 +328,7 @@ export async function fulfillCheckoutSession(
   db: D1Like,
   session: CompletedSession,
 ): Promise<FulfillmentResult> {
-  const order = await getOrderByStripeSessionId(db, session.id);
+  const order = await resolveOrderForSession(db, session);
   if (!order) return { status: "order_not_found" };
 
   if (order.status === "fulfilled" && order.key_id) {
@@ -222,8 +336,26 @@ export async function fulfillCheckoutSession(
     if (key) return { status: "fulfilled", order, keyValue: key.key_value };
   }
 
+  if (
+    session.payment_status &&
+    session.payment_status !== "paid" &&
+    session.payment_status !== "no_payment_required"
+  ) {
+    return { status: "awaiting_payment", order };
+  }
+
   const buyerEmail = session.customer_details?.email ?? session.customer_email ?? null;
   await markOrderPaid(db, order.id, buyerEmail);
+
+  const existing = await getLicenseKeyByOrderId(db, order.id);
+  if (existing) {
+    await markOrderFulfilled(db, order.id, existing.id);
+    return {
+      status: "fulfilled",
+      order: { ...order, status: "fulfilled", key_id: existing.id },
+      keyValue: existing.key_value,
+    };
+  }
 
   const claimed = await claimKeyForOrder(db, order.id, order.product_id);
   if (!claimed) {
@@ -239,12 +371,31 @@ export async function fulfillCheckoutSession(
   };
 }
 
-/** Verify a webhook payload with the real Stripe signature scheme. */
-export function verifyWebhookEvent(
+/**
+ * A session ended without payment (async payment failed, or the session
+ * expired): release the order's key reservation so the key can be sold
+ * to someone else. Returns true when an order was found for the session.
+ */
+export async function expireOrderForUnpaidSession(
+  db: D1Like,
+  session: CompletedSession,
+): Promise<boolean> {
+  const order = await resolveOrderForSession(db, session);
+  if (!order) return false;
+  await markOrderExpired(db, order.id);
+  return true;
+}
+
+/**
+ * Verify a webhook payload with the real Stripe signature scheme. Async:
+ * the Edge runtime has no Node crypto, so verification goes through
+ * Stripe's SubtleCrypto (Web Crypto) provider via constructEventAsync.
+ */
+export async function verifyWebhookEvent(
   stripe: StripeClientLike,
   payload: string,
   signature: string,
   webhookSecret: string,
-): Stripe.Event {
-  return stripe.webhooks.constructEvent(payload, signature, webhookSecret);
+): Promise<Stripe.Event> {
+  return stripe.webhooks.constructEventAsync(payload, signature, webhookSecret);
 }

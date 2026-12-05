@@ -8,7 +8,18 @@
  * Atomicity: claiming a key is a single conditional UPDATE. The row is
  * claimed only while its status is still 'available', so two concurrent
  * webhook deliveries can never claim the same key — the loser's UPDATE
- * matches zero rows.
+ * matches zero rows. The claim is also idempotent per order: the UPDATE
+ * only fires while the order has no key yet, and the caller re-reads the
+ * order's allocation afterwards, so duplicate deliveries for one order
+ * converge on the single key that order already holds instead of
+ * consuming a second one.
+ *
+ * Reservations: a pending order IS the reservation. Checkout creation
+ * inserts its order through a single conditional INSERT that only
+ * succeeds while unreserved keys remain (see createOrderWithReservation),
+ * so concurrent checkouts can never oversell the pool. Pending orders
+ * stop counting once they are older than the reservation window, which
+ * releases keys held by abandoned checkouts.
  */
 
 export type SqlValue = string | number | null;
@@ -96,17 +107,90 @@ export async function createOrder(
   return row;
 }
 
+/**
+ * Bind a Stripe Checkout session to an order. Returns the number of rows
+ * updated: 0 means the order did not exist, and the caller must treat the
+ * session as orphaned (expire it) rather than leaving a payable Checkout
+ * URL whose payment no webhook could ever match to an order.
+ */
 export async function attachStripeSession(
   db: D1Like,
   orderId: string,
   stripeSessionId: string,
-): Promise<void> {
-  await db
+): Promise<number> {
+  const result = await db
     .prepare(
       "UPDATE gearswipe_orders SET stripe_session_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
     )
     .bind(stripeSessionId, orderId)
     .run();
+  return result.meta?.changes ?? 0;
+}
+
+/**
+ * Format a reservation cutoff the same way CURRENT_TIMESTAMP renders in
+ * SQLite/D1 ("YYYY-MM-DD HH:MM:SS", UTC) so created_at string comparison
+ * is a correct age check. Pending orders created at or after the cutoff
+ * still hold their reservation.
+ */
+export function reservationCutoff(windowMinutes: number, now: Date = new Date()): string {
+  return new Date(now.getTime() - windowMinutes * 60_000)
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+}
+
+const RESERVATION_HOLD_SQL = `(
+  status IN ('paid', 'fulfillment_failed')
+  OR (status = 'pending' AND created_at >= ?)
+)`;
+
+/**
+ * Keys a new checkout may still claim: pool keys minus the orders already
+ * holding one — orders that have paid and await delivery, and pending
+ * orders inside their reservation window. Never negative.
+ */
+export async function countAvailableKeysForCheckout(
+  db: D1Like,
+  productId: string,
+  reservedAfter: string,
+): Promise<number> {
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM gearswipe_license_keys WHERE product_id = ? AND status = 'available')
+         - (SELECT COUNT(*) FROM gearswipe_orders WHERE product_id = ? AND ${RESERVATION_HOLD_SQL})
+         AS count`,
+    )
+    .bind(productId, productId, reservedAfter)
+    .first<{ count: number }>();
+  return Math.max(0, row?.count ?? 0);
+}
+
+/**
+ * Create an order only while an unreserved key remains. The availability
+ * arithmetic lives inside the single INSERT statement, so two concurrent
+ * checkouts serialize on it: the loser matches no row and gets null
+ * (sold out / fully reserved) instead of a payable session that can never
+ * be fulfilled. The inserted pending order is itself the reservation.
+ */
+export async function createOrderWithReservation(
+  db: D1Like,
+  input: { productId: string; amountCents: number; reservedAfter: string },
+): Promise<StoreOrderRow | null> {
+  return db
+    .prepare(
+      `INSERT INTO gearswipe_orders (product_id, amount_cents)
+       SELECT ?, ?
+       WHERE (
+         SELECT COUNT(*) FROM gearswipe_license_keys WHERE product_id = ? AND status = 'available'
+       ) - (
+         SELECT COUNT(*) FROM gearswipe_orders WHERE product_id = ? AND ${RESERVATION_HOLD_SQL}
+       ) > 0
+       RETURNING id, product_id, key_id, amount_cents, stripe_session_id, status, buyer_email`,
+    )
+    .bind(input.productId, input.amountCents, input.productId, input.productId, input.reservedAfter)
+    .first<StoreOrderRow>();
 }
 
 export async function getOrderById(db: D1Like, orderId: string): Promise<StoreOrderRow | null> {
@@ -142,6 +226,19 @@ export async function getLicenseKeyById(
     .first<LicenseKeyRow>();
 }
 
+/** The key already allocated to an order, if any (its delivery record). */
+export async function getLicenseKeyByOrderId(
+  db: D1Like,
+  orderId: string,
+): Promise<LicenseKeyRow | null> {
+  return db
+    .prepare(
+      "SELECT id, product_id, key_value, status, order_id FROM gearswipe_license_keys WHERE order_id = ? LIMIT 1",
+    )
+    .bind(orderId)
+    .first<LicenseKeyRow>();
+}
+
 export async function markOrderPaid(
   db: D1Like,
   orderId: string,
@@ -158,37 +255,36 @@ export async function markOrderPaid(
 }
 
 /**
- * Atomically claim the oldest available key for an order. Returns the
- * claimed key, or null when the pool is empty (or a concurrent claim won).
+ * Atomically claim the oldest available key for an order. Idempotent per
+ * order: the UPDATE only fires while the order holds no key (the NOT
+ * EXISTS guard), and the order's allocation is re-read afterwards, so a
+ * duplicate or retried claim returns the key the order already has
+ * instead of consuming a second one. Returns null only when the pool is
+ * empty and the order holds nothing.
  */
 export async function claimKeyForOrder(
   db: D1Like,
   orderId: string,
   productId: string,
 ): Promise<LicenseKeyRow | null> {
-  const result = await db
+  await db
     .prepare(
       `UPDATE gearswipe_license_keys
        SET status = 'sold', order_id = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = (
          SELECT id FROM gearswipe_license_keys
          WHERE product_id = ? AND status = 'available'
+           AND NOT EXISTS (
+             SELECT 1 FROM gearswipe_license_keys WHERE order_id = ?
+           )
          ORDER BY rowid ASC
          LIMIT 1
        ) AND status = 'available'`,
     )
-    .bind(orderId, productId)
+    .bind(orderId, productId, orderId)
     .run();
 
-  if ((result.meta?.changes ?? 0) === 0) return null;
-
-  const row = await db
-    .prepare(
-      "SELECT id, product_id, key_value, status, order_id FROM gearswipe_license_keys WHERE order_id = ?",
-    )
-    .bind(orderId)
-    .first<LicenseKeyRow>();
-  return row;
+  return getLicenseKeyByOrderId(db, orderId);
 }
 
 export async function markOrderFulfilled(
@@ -201,6 +297,20 @@ export async function markOrderFulfilled(
       "UPDATE gearswipe_orders SET status = 'fulfilled', key_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
     )
     .bind(keyId, orderId)
+    .run();
+}
+
+/**
+ * Release a pending order's reservation (abandoned checkout, expired
+ * Stripe session, or failed async payment). Only pending orders can
+ * expire; a paid or fulfilled order is never touched.
+ */
+export async function markOrderExpired(db: D1Like, orderId: string): Promise<void> {
+  await db
+    .prepare(
+      "UPDATE gearswipe_orders SET status = 'expired', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'",
+    )
+    .bind(orderId)
     .run();
 }
 
