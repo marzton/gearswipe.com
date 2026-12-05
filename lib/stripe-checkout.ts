@@ -335,13 +335,12 @@ export async function fulfillCheckoutSession(
     if (key) return { status: "fulfilled", order, keyValue: key.key_value };
   }
 
-  if (
-    session.payment_status &&
-    session.payment_status !== "paid" &&
-    session.payment_status !== "no_payment_required"
-  ) {
-    return { status: "awaiting_payment", order };
-  }
+if (
+  session.payment_status !== "paid" &&
+  session.payment_status !== "no_payment_required"
+) {
+  return { status: "awaiting_payment", order };
+}
 
   const buyerEmail = session.customer_details?.email ?? session.customer_email ?? null;
   await markOrderPaid(db, order.id, buyerEmail);
