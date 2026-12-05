@@ -2,6 +2,7 @@ import { getRuntimeEnv } from "@/db";
 import type { D1Like } from "@/lib/license-pool";
 import {
   createStripeClient,
+  expireOrderForUnpaidSession,
   fulfillCheckoutSession,
   getStripeEnv,
   StripeCheckoutError,
@@ -11,10 +12,15 @@ import {
 export const runtime = "edge";
 
 /**
- * Stripe webhook receiver. On checkout.session.completed the paid order
- * is fulfilled from the license key pool (see lib/stripe-checkout.ts).
- * Signature verification uses STRIPE_WEBHOOK_SECRET; unverified payloads
- * are rejected with 400 and never reach fulfillment.
+ * Stripe webhook receiver. A paid Checkout session is fulfilled from the
+ * license key pool (see lib/stripe-checkout.ts): checkout.session.completed
+ * delivers only when the session is actually paid, and
+ * checkout.session.async_payment_succeeded delivers for delayed payment
+ * methods once the money lands. Sessions that end unpaid release their
+ * key reservation. Signature verification uses STRIPE_WEBHOOK_SECRET via
+ * Stripe's async Web Crypto verifier (the Edge runtime has no Node
+ * crypto); unverified payloads are rejected with 400 and never reach
+ * fulfillment.
  */
 export async function POST(request: Request) {
   const env = getStripeEnv();
@@ -43,7 +49,7 @@ export async function POST(request: Request) {
   let event;
   try {
     const stripe = createStripeClient(env);
-    event = verifyWebhookEvent(stripe, payload, signature, env.STRIPE_WEBHOOK_SECRET);
+    event = await verifyWebhookEvent(stripe, payload, signature, env.STRIPE_WEBHOOK_SECRET);
   } catch (error) {
     if (error instanceof StripeCheckoutError) {
       return Response.json(
@@ -55,15 +61,29 @@ export async function POST(request: Request) {
     return Response.json({ ok: false, message: "Webhook signature verification failed." }, { status: 400 });
   }
 
-  if (event.type !== "checkout.session.completed") {
-    return Response.json({ ok: true, received: true, ignored: event.type });
-  }
-
   const session = event.data.object as {
     id: string;
+    payment_status?: string | null;
+    metadata?: { gearswipe_order_id?: string | null } | null;
     customer_details?: { email?: string | null } | null;
     customer_email?: string | null;
   };
+
+  if (
+    event.type === "checkout.session.async_payment_failed" ||
+    event.type === "checkout.session.expired"
+  ) {
+    // No money arrived: release the key reservation and acknowledge.
+    await expireOrderForUnpaidSession(db, session);
+    return Response.json({ ok: true, received: true, fulfillment: "released_unpaid" });
+  }
+
+  if (
+    event.type !== "checkout.session.completed" &&
+    event.type !== "checkout.session.async_payment_succeeded"
+  ) {
+    return Response.json({ ok: true, received: true, ignored: event.type });
+  }
 
   const result = await fulfillCheckoutSession(db, session);
   if (result.status === "order_not_found") {
