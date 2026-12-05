@@ -241,8 +241,7 @@ export async function createCheckoutSessionForProduct(input: {
         orderId: order.id,
         origin: input.origin,
         sessionExpiresAt:
-          Math.floor(Date.now() / 1000) + CHECKOUT_SESSION_TTL_MINUTES * 60,
-      }),
+          Math.ceil(Date.now() / 1000) + CHECKOUT_SESSION_TTL_MINUTES * 60 + 60,
     );
   } catch (error) {
     // No session exists; release the reservation immediately.
