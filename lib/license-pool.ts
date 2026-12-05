@@ -141,8 +141,12 @@ export function reservationCutoff(windowMinutes: number, now: Date = new Date())
 }
 
 const RESERVATION_HOLD_SQL = `(
-  status IN ('paid', 'fulfillment_failed')
-  OR (status = 'pending' AND created_at >= ?)
+  NOT EXISTS (
+    SELECT 1 FROM gearswipe_license_keys AS held_key WHERE held_key.order_id = gearswipe_orders.id
+  ) AND (
+    status IN ('paid', 'fulfillment_failed')
+    OR (status = 'pending' AND created_at >= ?)
+  )
 )`;
 
 /**
