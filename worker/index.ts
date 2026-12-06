@@ -2,6 +2,7 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { resolveMailRoute } from "../lib/mail-routing";
+import { searchCatalog } from "../lib/catalog-search";
 import { sendAutoReply } from "../lib/email-service";
 import { storeMailSubmission } from "../lib/mail-store";
 import { LANDING_PAGE_HTML } from "./landing-page";
@@ -106,6 +107,19 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     (globalThis as typeof globalThis & { __GEARSWIPE_ENV__?: Env }).__GEARSWIPE_ENV__ = env;
     const url = new URL(request.url);
+
+    // Internal service-binding surface. Requests addressed to the fake
+    // gearswipe.internal host can only arrive through a Cloudflare service
+    // binding (e.g. gs-api's GEARSWIPE binding); they are never routable
+    // from the public internet. Mirrors the gs-api.internal pattern
+    // GearSwipe itself uses when calling gs-api.
+    if (url.hostname === "gearswipe.internal") {
+      if (url.pathname === "/internal/catalog/search") {
+        const query = url.searchParams.get("q") ?? "";
+        return Response.json({ query, results: searchCatalog(query) });
+      }
+      return Response.json({ error: "Not found" }, { status: 404 });
+    }
 
     // The homepage is served from a self-contained string, ahead of anything
     // that can fail. See worker/landing-page.ts for why, and for how to remove
