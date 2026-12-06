@@ -78,6 +78,11 @@ export async function authorizeOperator(input: OperatorAuthorizationInput = {}):
   return { authorized: false, status: 401, reason: "missing_identity" };
 }
 
+export function operatorPageFailurePath(result: Exclude<OperatorAuthorization, { authorized: true }>): string {
+  if (result.status === 401) return "/access-denied?reason=session";
+  return "/access-denied";
+}
+
 export function operatorApiFailure(result: Exclude<OperatorAuthorization, { authorized: true }>): Response {
   return Response.json(
     { ok: false, error: result.status === 401 ? "unauthenticated" : "forbidden", reason: result.reason },
