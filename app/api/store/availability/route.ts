@@ -1,14 +1,20 @@
 import { getRuntimeEnv } from "@/db";
-import { countAvailableKeys, type D1Like } from "@/lib/license-pool";
+import {
+  countAvailableKeysForCheckout,
+  reservationCutoff,
+  type D1Like,
+} from "@/lib/license-pool";
 import { findStoreProduct, isStripeCheckoutProductId } from "@/lib/store-catalog";
+import { CHECKOUT_RESERVATION_TTL_MINUTES } from "@/lib/stripe-checkout";
 
 export const runtime = "edge";
 
 /**
  * License-key availability for the Stripe-delivered digital products.
  * GET ?productId=windows-11-pro-key -> { ok, eligible, available, count }.
- * The storefront uses this to show "Sold out" instead of offering a
- * checkout that cannot be fulfilled.
+ * The count nets out keys already reserved by in-flight checkouts, so
+ * the storefront shows "Sold out" instead of offering a checkout that
+ * cannot be fulfilled.
  */
 export async function GET(request: Request) {
   const productId = new URL(request.url).searchParams.get("productId") ?? "";
@@ -28,7 +34,11 @@ export async function GET(request: Request) {
     );
   }
 
-  const count = await countAvailableKeys(db, product.id);
+  const count = await countAvailableKeysForCheckout(
+    db,
+    product.id,
+    reservationCutoff(CHECKOUT_RESERVATION_TTL_MINUTES),
+  );
   return Response.json({
     ok: true,
     productId: product.id,
