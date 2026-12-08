@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authorizeOperator, operatorApiFailure } from "../lib/operator-auth.ts";
+import { authorizeOperator, operatorApiFailure, operatorPageFailurePath } from "../lib/operator-auth.ts";
 
 const allowedEmail = "admin@gearswipe.com";
 process.env.GEARSWIPE_ADMIN_EMAILS = allowedEmail;
@@ -31,6 +31,7 @@ test("authenticated but unauthorized Access identity is forbidden", async () => 
   });
   assert.equal(result.authorized, false);
   assert.equal(result.status, 403);
+  assert.equal(operatorPageFailurePath(result), "/access-denied");
 });
 
 test("authorized local-development admin session requires explicit fallback", async () => {
@@ -69,6 +70,7 @@ test("malformed Access assertion is unauthenticated and produces structured JSON
 test("missing identity is unauthenticated", async () => {
   const result = await authorizeOperator({ headers: new Headers(), session: null, environment: "production" });
   assert.deepEqual(result, { authorized: false, status: 401, reason: "missing_identity" });
+  assert.equal(operatorPageFailurePath(result), "/access-denied?reason=session");
 });
 
 test("production rejects local credentials even when fallback is configured", async () => {
