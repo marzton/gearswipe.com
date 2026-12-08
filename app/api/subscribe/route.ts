@@ -101,7 +101,7 @@ export async function POST(request: NextRequest) {
   await sendMailRouteNotification({
     route: resolveMailRoute(workspace, "subscribe"),
     subject: `${workspace} newsletter signup`,
-    name: "",
+name: asString(formData.get("name")),
     email,
     message: [
       `Newsletter signup received for ${workspace}.`,
