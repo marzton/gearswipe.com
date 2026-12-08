@@ -1,5 +1,5 @@
 import { auth } from "@/auth";
-import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
+import { authorizeOperator, operatorApiFailure, operatorPageFailurePath } from "@/lib/operator-auth";
 import { NextResponse } from "next/server";
 
 export default auth(async (request) => {
@@ -10,15 +10,13 @@ export default auth(async (request) => {
   const decision = await authorizeOperator({ headers: request.headers, session: request.auth });
   if (decision.authorized) return NextResponse.next();
 
-  // Fall back to NextAuth session
-
   if (isAdminApi) {
     return operatorApiFailure(decision);
   }
 
   if (isAdminPage) {
     // Access challenges anonymous requests at the edge; rejected assertions fail closed.
-    return NextResponse.redirect(new URL("/access-denied", request.nextUrl.origin));
+    return NextResponse.redirect(new URL(operatorPageFailurePath(decision), request.nextUrl.origin));
   }
 
   return NextResponse.next();
