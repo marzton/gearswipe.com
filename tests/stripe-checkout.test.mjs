@@ -11,12 +11,17 @@ import {
   createOrder,
   attachStripeSession,
   getLicenseKeyById,
+  getOrderById,
+  getOrderByStripeSessionId,
   insertLicenseKeys,
+  markOrderExpired,
 } from "../lib/license-pool.ts";
 import {
   assertTestModeSecretKey,
   buildCheckoutSessionParams,
   createCheckoutSessionForProduct,
+  createStripeClient,
+  expireOrderForUnpaidSession,
   fulfillCheckoutSession,
   isStripeCheckoutProduct,
   StripeCheckoutError,
@@ -240,8 +245,11 @@ test("fulfillment for an unknown session is reported, not invented", async () =>
   assert.deepEqual(result, { status: "order_not_found" });
 });
 
-test("webhook signatures verify with the real Stripe scheme and reject tampering", () => {
-  const stripe = new Stripe("sk_test_dummy");
+test("webhook signatures verify with the real Stripe scheme and reject tampering", async () => {
+  const signer = new Stripe("sk_test_dummy");
+  // The production client: Fetch HTTP client + SubtleCrypto provider,
+  // verified through constructEventAsync exactly as the Edge route does.
+  const client = createStripeClient({ STRIPE_SECRET_KEY: "sk_test_dummy" });
   const secret = "whsec_test_dummy_secret";
   const payload = JSON.stringify({
     id: "evt_test_1",
@@ -250,11 +258,281 @@ test("webhook signatures verify with the real Stripe scheme and reject tampering
     data: { object: { id: "cs_test_fulfill" } },
   });
 
-  const header = stripe.webhooks.generateTestHeaderString({ payload, secret });
-  const event = verifyWebhookEvent(stripe, payload, header, secret);
+  const header = signer.webhooks.generateTestHeaderString({ payload, secret });
+  const event = await verifyWebhookEvent(client, payload, header, secret);
   assert.equal(event.type, "checkout.session.completed");
   assert.equal(event.data.object.id, "cs_test_fulfill");
 
-  assert.throws(() => verifyWebhookEvent(stripe, `${payload} `, header, secret));
-  assert.throws(() => verifyWebhookEvent(stripe, payload, header, "whsec_test_wrong"));
+  await assert.rejects(() => verifyWebhookEvent(client, `${payload} `, header, secret));
+  await assert.rejects(() => verifyWebhookEvent(client, payload, header, "whsec_test_wrong"));
+});
+
+test("claim is idempotent per order: repeat and concurrent claims return the same key", async () => {
+  const db = createTestDb();
+  await insertLicenseKeys(db, WIN, ["FIRST-KEY", "SECOND-KEY"]);
+  const order = await createOrder(db, { productId: WIN, amountCents: 549 });
+
+  const [claimA, claimB] = await Promise.all([
+    claimKeyForOrder(db, order.id, WIN),
+    claimKeyForOrder(db, order.id, WIN),
+  ]);
+  assert.ok(claimA);
+  assert.equal(claimB.id, claimA.id);
+  assert.equal(claimA.key_value, "FIRST-KEY");
+
+  // A later retry returns the existing allocation, not a second key.
+  const retry = await claimKeyForOrder(db, order.id, WIN);
+  assert.equal(retry.id, claimA.id);
+  assert.equal(await countAvailableKeys(db, WIN), 1);
+});
+
+test("concurrent duplicate fulfillments deliver exactly one key", async () => {
+  const db = createTestDb();
+  await insertLicenseKeys(db, WIN, ["ONLY-DELIVERED", "SPARE"]);
+  const order = await createOrder(db, { productId: WIN, amountCents: 549 });
+  await attachStripeSession(db, order.id, "cs_test_race");
+
+  const session = { id: "cs_test_race", payment_status: "paid" };
+  const [first, second] = await Promise.all([
+    fulfillCheckoutSession(db, session),
+    fulfillCheckoutSession(db, session),
+  ]);
+
+  assert.equal(first.status, "fulfilled");
+  assert.equal(second.status, "fulfilled");
+  assert.equal(first.keyValue, "ONLY-DELIVERED");
+  assert.equal(second.keyValue, "ONLY-DELIVERED");
+  assert.equal(await countAvailableKeys(db, WIN), 1);
+});
+
+test("checkout creation reserves the last key: a concurrent checkout is sold out", async () => {
+  const db = createTestDb();
+  await insertLicenseKeys(db, WIN, ["LAST-KEY"]);
+  let sessionsCreated = 0;
+  const fakeStripe = {
+    checkout: {
+      sessions: {
+        create: async () => {
+          sessionsCreated += 1;
+          return {
+            id: `cs_test_res_${sessionsCreated}`,
+            url: `https://checkout.stripe.com/pay/${sessionsCreated}`,
+          };
+        },
+      },
+    },
+  };
+
+  const results = await Promise.allSettled([
+    createCheckoutSessionForProduct({
+      db,
+      stripe: fakeStripe,
+      productId: WIN,
+      origin: "https://gearswipe.example",
+    }),
+    createCheckoutSessionForProduct({
+      db,
+      stripe: fakeStripe,
+      productId: WIN,
+      origin: "https://gearswipe.example",
+    }),
+  ]);
+
+  const succeeded = results.filter((r) => r.status === "fulfilled");
+  const rejected = results.filter((r) => r.status === "rejected");
+  assert.equal(succeeded.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.ok(rejected[0].reason instanceof StripeCheckoutError);
+  assert.equal(rejected[0].reason.code, "sold_out");
+  // The loser never reached Stripe, so it can never pay for nothing.
+  assert.equal(sessionsCreated, 1);
+});
+
+test("an abandoned reservation releases its key when the order expires or ages out", async () => {
+  const db = createTestDb();
+  await insertLicenseKeys(db, WIN, ["HELD-KEY"]);
+  let sequence = 0;
+  const fakeStripe = {
+    checkout: {
+      sessions: {
+        create: async () => {
+          sequence += 1;
+          return {
+            id: `cs_test_abandon_${sequence}`,
+            url: `https://checkout.stripe.com/pay/${sequence}`,
+          };
+        },
+      },
+    },
+  };
+  const start = () =>
+    createCheckoutSessionForProduct({
+      db,
+      stripe: fakeStripe,
+      productId: WIN,
+      origin: "https://gearswipe.example",
+    });
+
+  const first = await start();
+  await assert.rejects(start, (error) => error.code === "sold_out");
+
+  // Explicit expiry (session expired / async payment failed) frees the key.
+  await markOrderExpired(db, first.order.id);
+  const second = await start();
+  assert.ok(second.sessionId);
+
+  // So does aging past the reservation window with no payment.
+  await db
+    .prepare("UPDATE gearswipe_orders SET created_at = '2000-01-01 00:00:00' WHERE id = ?")
+    .bind(second.order.id)
+    .run();
+  const third = await start();
+  assert.ok(third.sessionId);
+});
+
+test("a failed session bind expires the Stripe session instead of orphaning payment", async () => {
+  const inner = createTestDb();
+  await insertLicenseKeys(inner, WIN, ["BIND-KEY"]);
+  // A D1-shaped wrapper whose session-bind UPDATE reports zero changes,
+  // simulating the lost write the review flagged.
+  const db = {
+    prepare(sql) {
+      if (sql.includes("SET stripe_session_id")) {
+        const statement = {
+          bind() {
+            return statement;
+          },
+          async run() {
+            return { meta: { changes: 0 } };
+          },
+          async first() {
+            return null;
+          },
+          async all() {
+            return { results: [] };
+          },
+        };
+        return statement;
+      }
+      return inner.prepare(sql);
+    },
+  };
+  let expiredSessionId = null;
+  const fakeStripe = {
+    checkout: {
+      sessions: {
+        create: async () => ({ id: "cs_test_orphan", url: "https://checkout.stripe.com/pay/orphan" }),
+        expire: async (id) => {
+          expiredSessionId = id;
+        },
+      },
+    },
+  };
+
+  await assert.rejects(() =>
+    createCheckoutSessionForProduct({
+      db,
+      stripe: fakeStripe,
+      productId: WIN,
+      origin: "https://gearswipe.example",
+    }),
+  );
+  assert.equal(expiredSessionId, "cs_test_orphan");
+
+  // The reservation was released too: a healthy checkout can proceed.
+  const recovered = await createCheckoutSessionForProduct({
+    db: inner,
+    stripe: {
+      checkout: {
+        sessions: {
+          create: async () => ({ id: "cs_test_ok", url: "https://checkout.stripe.com/pay/ok" }),
+        },
+      },
+    },
+    productId: WIN,
+    origin: "https://gearswipe.example",
+  });
+  assert.equal(recovered.sessionId, "cs_test_ok");
+});
+
+test("fulfillment waits for payment: unpaid sessions deliver nothing, async success delivers", async () => {
+  const db = createTestDb();
+  await insertLicenseKeys(db, WIN, ["ASYNC-KEY"]);
+  const order = await createOrder(db, { productId: WIN, amountCents: 549 });
+  await attachStripeSession(db, order.id, "cs_test_async");
+
+  const unpaid = await fulfillCheckoutSession(db, {
+    id: "cs_test_async",
+    payment_status: "unpaid",
+    customer_details: { email: "buyer@example.com" },
+  });
+  assert.equal(unpaid.status, "awaiting_payment");
+  assert.equal((await getOrderById(db, order.id)).status, "pending");
+  assert.equal(await countAvailableKeys(db, WIN), 1);
+
+  const paid = await fulfillCheckoutSession(db, {
+    id: "cs_test_async",
+    payment_status: "paid",
+    customer_details: { email: "buyer@example.com" },
+  });
+  assert.equal(paid.status, "fulfilled");
+  assert.equal(paid.keyValue, "ASYNC-KEY");
+  assert.equal((await getOrderById(db, order.id)).status, "fulfilled");
+});
+
+test("fulfillment reconciles an unbound session through its order metadata", async () => {
+  const db = createTestDb();
+  await insertLicenseKeys(db, WIN, ["META-KEY"]);
+  // Order exists but the session bind was lost (no attach call).
+  const order = await createOrder(db, { productId: WIN, amountCents: 549 });
+
+  const result = await fulfillCheckoutSession(db, {
+    id: "cs_test_unbound",
+    payment_status: "paid",
+    metadata: { gearswipe_order_id: order.id },
+  });
+  assert.equal(result.status, "fulfilled");
+  assert.equal(result.keyValue, "META-KEY");
+
+  // The session is bound now, so later deliveries resolve directly.
+  const bound = await getOrderByStripeSessionId(db, "cs_test_unbound");
+  assert.equal(bound.id, order.id);
+  assert.equal(bound.status, "fulfilled");
+});
+
+test("an unpaid session end releases the reservation for the next buyer", async () => {
+  const db = createTestDb();
+  await insertLicenseKeys(db, WIN, ["RELEASE-KEY"]);
+  let sequence = 0;
+  const fakeStripe = {
+    checkout: {
+      sessions: {
+        create: async () => {
+          sequence += 1;
+          return {
+            id: `cs_test_release_${sequence}`,
+            url: `https://checkout.stripe.com/pay/${sequence}`,
+          };
+        },
+      },
+    },
+  };
+  const first = await createCheckoutSessionForProduct({
+    db,
+    stripe: fakeStripe,
+    productId: WIN,
+    origin: "https://gearswipe.example",
+  });
+
+  const found = await expireOrderForUnpaidSession(db, { id: first.sessionId });
+  assert.equal(found, true);
+  assert.equal((await getOrderById(db, first.order.id)).status, "expired");
+
+  const second = await createCheckoutSessionForProduct({
+    db,
+    stripe: fakeStripe,
+    productId: WIN,
+    origin: "https://gearswipe.example",
+  });
+  assert.ok(second.sessionId);
 });
