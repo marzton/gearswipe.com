@@ -149,6 +149,8 @@ Build role-specific auxiliary interfaces only when the role needs them.
 
 ## Agent workflow
 
+For commerce / e-store work, also read `docs/ESTORE-BUILD-GUIDE.md` — it covers the store's current state, the supply model, and the hard rules around pricing, MAP, and the payment gate.
+
 Before modifying code:
 1. Read `README.md`, this file, relevant docs under `docs/`, and existing route/data contracts.
 2. Inspect the current implementation before proposing architectural replacement.
