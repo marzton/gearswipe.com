@@ -2,8 +2,62 @@ import { pathToFileURL } from "node:url";
 
 const productionHosts = new Set(["gearswipe.com", "www.gearswipe.com"]);
 const handlePattern = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
-const escapeHtml = (text) => text.replace(/[&<>"']/g, (ch) =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" })[ch]);
+
+/**
+ * Presence checks run on rendered content only, never on raw HTML
+ * substrings: script/style blocks and site chrome (nav, footer) are
+ * stripped first, then the title must appear as text inside an anchor or
+ * heading element, and product links must be real anchor hrefs. A title
+ * that appears only in JSON-LD, a script block, or page chrome does not
+ * count as the fixture being rendered.
+ */
+const stripNonRendered = (html) => html
+  .replace(/<!--[\s\S]*?-->/g, " ")
+  .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
+  .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
+  .replace(/<nav\b[^>]*>[\s\S]*?<\/nav\s*>/gi, " ")
+  .replace(/<footer\b[^>]*>[\s\S]*?<\/footer\s*>/gi, " ");
+
+const decodeEntities = (text) => text
+  .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+  .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+  .replace(/&quot;/g, '"')
+  .replace(/&apos;|&#39;/g, "'")
+  .replace(/&lt;/g, "<")
+  .replace(/&gt;/g, ">")
+  .replace(/&amp;/g, "&");
+
+const renderedTextOf = (innerHtml) => decodeEntities(innerHtml.replace(/<[^>]*>/g, " "))
+  .replace(/\s+/g, " ").trim();
+
+const normalizeLabel = (label) => label.replace(/\s+/g, " ").trim();
+
+/** Text content of every anchor and heading element, in document order. */
+const renderedTexts = (html) => {
+  const texts = [];
+  const elementPattern = /<(a|h[1-6])\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+  let match;
+  while ((match = elementPattern.exec(html)) !== null) {
+    texts.push(renderedTextOf(match[2]));
+  }
+  return texts;
+};
+
+/** Pathnames of every anchor href, resolved against the page origin. */
+const anchorPaths = (html, origin) => {
+  const paths = [];
+  const hrefPattern = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+  let match;
+  while ((match = hrefPattern.exec(html)) !== null) {
+    const href = decodeEntities(match[1] ?? match[2] ?? match[3] ?? "");
+    try {
+      paths.push(new URL(href, origin).pathname);
+    } catch {
+      // An unresolvable href is not a rendered product link.
+    }
+  }
+  return paths;
+};
 
 function preview(url) {
   const origin = new URL(url);
@@ -22,16 +76,28 @@ const normalizeOrigin = (value) => {
 };
 
 /**
- * Cloudflare Access service-token credentials are only ever sent to an
- * explicitly approved staging origin. The approved list comes from the
- * operator (STAGED_CATALOG_ALLOWED_ORIGINS in the CLI); if credentials are
- * present and the target is not on it, refuse before any request is made.
- * An unparseable allowlist entry approves nothing.
+ * Credential headers are only ever sent to an explicitly approved staging
+ * origin. A header counts as credential-bearing when its name (lowercased)
+ * starts with "cf-access-" or contains "authorization", "cookie",
+ * "api-key"/"apikey", "token", "secret", "password", or "credential". The
+ * approved list comes from the operator (STAGED_CATALOG_ALLOWED_ORIGINS in
+ * the CLI); if any credential header is present and the target is not on
+ * the list, refuse before any request is made. An unparseable allowlist
+ * entry approves nothing. Only the caller-supplied headers are inspected —
+ * the headers the verifier adds itself (accept, cache-control) are not
+ * credentials and never trip this guard.
  */
-function assertAccessCredentialsApproved(origin, headers, approvedOrigins) {
-  const sendsAccessCredentials = Object.keys(headers).some((key) =>
-    key.toLowerCase().startsWith("cf-access-"));
-  if (!sendsAccessCredentials) return;
+const credentialHeaderPattern =
+  /authorization|cookie|api-key|apikey|token|secret|password|credential/;
+
+const isCredentialHeader = (name) => {
+  const lower = name.toLowerCase();
+  return lower.startsWith("cf-access-") || credentialHeaderPattern.test(lower);
+};
+
+function assertCredentialsApproved(origin, headers, approvedOrigins) {
+  const sendsCredentials = Object.keys(headers).some(isCredentialHeader);
+  if (!sendsCredentials) return;
   const approved = new Set();
   for (const entry of approvedOrigins) {
     try {
@@ -42,7 +108,7 @@ function assertAccessCredentialsApproved(origin, headers, approvedOrigins) {
   }
   if (!approved.has(normalizeOrigin(origin.href))) {
     throw new Error(
-      "Refusing to send Cloudflare Access credentials: the target origin is not in the approved staging origins list (STAGED_CATALOG_ALLOWED_ORIGINS).",
+      "Refusing to send credential headers: the target origin is not in the approved staging origins list (STAGED_CATALOG_ALLOWED_ORIGINS).",
     );
   }
 }
@@ -50,7 +116,7 @@ function assertAccessCredentialsApproved(origin, headers, approvedOrigins) {
 /** Read only. Run twice around a known Medusa title edit with the same Worker version. */
 export async function verifyStagedCatalog({ url, published, draft, title, oldTitle, headers = {}, approvedOrigins = [] }, fetcher = fetch) {
   const origin = preview(url);
-  assertAccessCredentialsApproved(origin, headers, approvedOrigins);
+  assertCredentialsApproved(origin, headers, approvedOrigins);
   if (![published, draft].every((value) => typeof value === "string" &&
       value.length <= 160 && handlePattern.test(value)) || published === draft ||
       typeof title !== "string" || !title.trim() || title.length > 250 ||
@@ -64,17 +130,24 @@ export async function verifyStagedCatalog({ url, published, draft, title, oldTit
   const [shop, product, unpublished] = await Promise.all([
     get("/shop"), get("/products/" + published), get("/products/" + draft),
   ]);
-  const present = (html, label) => html.includes(escapeHtml(label)) || html.includes(label);
   const htmlResponse = (response) => response.status === 200 &&
     (response.headers.get("content-type") ?? "").includes("text/html");
   if (!htmlResponse(shop) || !htmlResponse(product)) throw new Error("Preview shop or published page is not reachable as HTML.");
   if (unpublished.status !== 404) throw new Error("Draft route must return HTTP 404.");
-  const [shopHtml, productHtml] = await Promise.all([shop.text(), product.text()]);
-  if (!shopHtml.includes("/products/" + published) || !present(shopHtml, title) ||
-      !present(productHtml, title) || shopHtml.includes("/products/" + draft)) {
+  const [rawShopHtml, rawProductHtml] = await Promise.all([shop.text(), product.text()]);
+  const shopHtml = stripNonRendered(rawShopHtml);
+  const productHtml = stripNonRendered(rawProductHtml);
+  const shopLinks = anchorPaths(shopHtml, origin);
+  const shopTexts = renderedTexts(shopHtml);
+  const productTexts = renderedTexts(productHtml);
+  const titleRenderedIn = (texts) => texts.some((text) => text.includes(normalizeLabel(title)));
+  if (!shopLinks.includes("/products/" + published) || !titleRenderedIn(shopTexts) ||
+      !titleRenderedIn(productTexts) || shopLinks.includes("/products/" + draft)) {
     throw new Error("Published fixture is missing or stale, or the draft link is public.");
   }
-  if (oldTitle && present(productHtml, oldTitle)) throw new Error("The old title is still present.");
+  if (oldTitle && productTexts.some((text) => text.includes(normalizeLabel(oldTitle)))) {
+    throw new Error("The old title is still present.");
+  }
   return { shop: shop.status, published: product.status, draft: unpublished.status, expectedTitle: true };
 }
 

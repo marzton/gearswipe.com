@@ -30,14 +30,59 @@ test("refuses to send Access credentials to an origin that is not approved", asy
   let calls = 0;
   await assert.rejects(
     verifyStagedCatalog({ ...input, headers }, async () => { calls += 1; return html("x"); }),
-    /Refusing to send Cloudflare Access credentials/,
+    /Refusing to send credential headers/,
   );
   await assert.rejects(
     verifyStagedCatalog({ ...input, headers, approvedOrigins: ["https://other-preview.example"] },
       async () => { calls += 1; return html("x"); }),
-    /Refusing to send Cloudflare Access credentials/,
+    /Refusing to send credential headers/,
   );
   assert.equal(calls, 0);
+});
+
+test("refuses to send a non-Access credential header to an unapproved origin", async () => {
+  let calls = 0;
+  const counting = async () => { calls += 1; return html("x"); };
+  for (const headers of [
+    { Authorization: "Bearer test-token" },
+    { "X-Api-Key": "test-key" },
+    { Cookie: "session=test" },
+  ]) {
+    await assert.rejects(
+      verifyStagedCatalog({ ...input, headers }, counting),
+      /Refusing to send credential headers/,
+    );
+    await assert.rejects(
+      verifyStagedCatalog({ ...input, headers, approvedOrigins: ["https://other-preview.example"] }, counting),
+      /Refusing to send credential headers/,
+    );
+  }
+  assert.equal(calls, 0);
+});
+
+test("sends a non-Access credential header to an explicitly approved origin", async () => {
+  const result = await verifyStagedCatalog(
+    { ...input, headers: { Authorization: "Bearer test-token" }, approvedOrigins: ["https://catalog-preview.example"] },
+    async (url, options) => {
+      assert.equal(options.headers.Authorization, "Bearer test-token");
+      if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Updated sample</a>');
+      if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
+      return html("Not found", 404);
+    },
+  );
+  assert.equal(result.published, 200);
+});
+
+test("non-credential caller headers do not trip the origin guard", async () => {
+  const result = await verifyStagedCatalog(
+    { ...input, headers: { "X-Preview-Probe": "1" } },
+    async (url) => {
+      if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Updated sample</a>');
+      if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
+      return html("Not found", 404);
+    },
+  );
+  assert.equal(result.published, 200);
 });
 
 test("sends Access credentials to an explicitly approved staging origin", async () => {
@@ -52,6 +97,35 @@ test("sends Access credentials to an explicitly approved staging origin", async 
     },
   );
   assert.equal(result.published, 200);
+});
+
+test("fails when the title appears only inside a JSON-LD script block", async () => {
+  const jsonLd = '<script type="application/ld+json">{"@type":"Product","name":"Updated sample"}</script>';
+  await assert.rejects(
+    verifyStagedCatalog(input, async (url) => {
+      if (url.pathname === "/shop") {
+        return html('<a href="/products/fixture-one">Updated sample</a>');
+      }
+      if (url.pathname === "/products/fixture-one") return html(jsonLd + "<h1>Something else</h1>");
+      return html("Not found", 404);
+    }),
+    /missing or stale/,
+  );
+});
+
+test("fails when the title appears only in page chrome (nav or footer)", async () => {
+  await assert.rejects(
+    verifyStagedCatalog(input, async (url) => {
+      if (url.pathname === "/shop") {
+        return html('<nav><a href="/products/fixture-one">Updated sample</a></nav><main><a href="/products/fixture-one">View the fixture</a></main>');
+      }
+      if (url.pathname === "/products/fixture-one") {
+        return html("<h1>Fixture</h1><footer><h2>Updated sample</h2></footer>");
+      }
+      return html("Not found", 404);
+    }),
+    /missing or stale/,
+  );
 });
 
 test("rejects a visible draft and a stale product title", async () => {
