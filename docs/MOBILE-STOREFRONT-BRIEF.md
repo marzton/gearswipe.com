@@ -39,4 +39,4 @@ Source only owned or supplier-authorized assets. Store originals and provenance/
 - [ ] **Private inventory-to-listing flow:** #259 Phase 0 only now; separate gates for review UI, draft push and operator listing.
 - [ ] **Holiday dropship/Amazon candidate:** one evidence-backed SKU in draft; no listing or purchase without the owner’s go-ahead.
 
-Keep these as the handoff checklist until GitHub Issues is available. Link each implementation PR to its work item and attach mobile evidence where relevant.
+Use the referenced GitHub Issues as the source of truth for this handoff. Link each implementation PR to its work item and attach mobile evidence where relevant.
