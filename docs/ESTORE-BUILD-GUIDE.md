@@ -25,8 +25,14 @@ selling store, in small, verifiable steps.
 
 ## 2. What is missing (the build list, in order)
 
-1. **Stripe webhook registration** — no webhook endpoints exist yet. Register the
-   checkout webhook so fulfillment fires on `checkout.session.completed`.
+1. **Stripe webhook registration** — the handler already exists and is complete:
+   `POST /api/stripe/webhook` (`app/api/stripe/webhook/route.ts`) verifies the
+   Stripe signature from `STRIPE_WEBHOOK_SECRET` and fulfills on
+   `checkout.session.completed` / `checkout.session.async_payment_succeeded`.
+   What is missing is operational, not code: register that endpoint in the
+   Stripe (test-mode) dashboard for the four checkout.session events, which
+   produces the `whsec_…` signing secret, then set it and the TEST secret key
+   on the worker (step 2).
 2. **Stripe TEST key on the worker** — Robert supplies this from his own notes.
    Never ask for it in an issue, PR, or commit. If it is not set, stop at the
    step that needs it and say so.
@@ -103,8 +109,10 @@ selling store, in small, verifiable steps.
 
 ## 6. Definition of done for the e-store
 
-1. A test purchase completes on the live domain and the fulfillment email
-   arrives. (Screenshot + order id in the PR.)
+1. A test purchase completes on the live domain and the purchased key is
+   displayed on the order success page. (Screenshot + order id in the PR.
+   Note: delivery is on the success page via `GET /api/store/order` — there
+   is no fulfillment email in the current code path.)
 2. Every listed product traces to a verified supplier row (dealer cost, MAP,
    stock) or a populated key-pool entry.
 3. `/ads.txt` and the AdSense meta tag still verify live after your change.
