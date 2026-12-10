@@ -26,8 +26,14 @@ payment gate, prices, or fulfillment logic.
 
 1. **Object-first** (per `AGENTS.md`): every product is an *object* with a
    story — field-test evidence, specs, provenance — not a tile in a grid.
-2. **Two taps to checkout** from any product surface: Buy → Stripe. The cart
-   is a review step, never a toll booth.
+2. **Two taps to checkout — for purchasable products.** On a Stripe-eligible
+   product: Buy → Stripe; the cart is a review step, never a toll booth.
+   Quote products go to the quote form instead. **Medusa-catalog pages are
+   non-purchasable until the cutover gates in §3 are met** — they render no
+   Add to Cart and no Buy Now, because today Stripe accepts only the two
+   hard-coded product IDs server-side and the cart silently drops any line
+   it cannot resolve to the hard-coded catalog. A buy control that cannot
+   complete a purchase never ships.
 3. **Honest states, always:** real stock, real prices (MAP floor respected),
    sold-out means sold out, "reserved for 10 minutes" during checkout. No
    fake scarcity, no countdown theater.
@@ -48,7 +54,16 @@ payment gate, prices, or fulfillment logic.
 - Routes:
   - `/shop` — storefront home: featured object, category lanes, field-test strip
   - `/shop/[slug]` — the object page (one per product, generated from Medusa;
-    drafts and unknown slugs 404, as the adapter already enforces)
+    drafts and unknown slugs 404, as the adapter already enforces). The
+    pilot's existing `/products/[handle]` route must 301-redirect (or alias)
+    to `/shop/[slug]` — preview links and shared handles already point there
+    and must not 404.
+  - **Medusa cutover gates** (from `docs/medusa-catalog-pilot.md`) — a Medusa
+    product becomes purchasable only when ALL are met: (1) a Medusa↔GearSwipe
+    ID mapping exists, (2) pricing and inventory are approved, (3) one test
+    order with a refund has passed in the sandbox lane. Until then the page
+    is a catalog preview: full object content, a visible "Catalog preview —
+    not yet for sale" state, and no cart or buy controls.
   - `/cart` — review, quantity, remove; no account wall
   - `/shop/checkout/success` — delivery page (key display for digital goods;
     shipping confirmation for physical)
@@ -73,18 +88,28 @@ payment gate, prices, or fulfillment logic.
 ### 4.2 Object page (`/shop/[slug]`) — the page that sells
 - Gallery (product photos; field-test photos marked as such), name, verdict
   line, price (with MAP-compliant strikethrough only against real MSRP).
-- **Sticky buy bar** (mobile): price + Add to Cart + Buy Now. Buy Now keeps
-  the existing one-shot checkout; Add to Cart keeps the cart flow.
+- **Sticky buy bar** (mobile), **purchasable products only**: price + Add to
+  Cart + Buy Now. Buy Now keeps the existing one-shot checkout; Add to Cart
+  keeps the cart flow. **Medusa-preview pages render no buy bar and no cart
+  controls** — they show the "Catalog preview — not yet for sale" state
+  (§3 cutover gates) in its place.
 - **Evidence block:** the field test — what was tested, how, result — plus
   specs from the canonical object record (source + confidence preserved per
   the repo's data principle; supplier copy never pasted raw).
-- **Delivery block, explicit per type:** digital = "key shown on this page
-  and emailed after payment clears; usually under a minute"; physical =
-  "ships from our supplier in plain packaging; tracking by email" (blind
-  dropship stated as plain packaging, never as a fake warehouse).
+- **Delivery block, explicit per type:** digital = "your key is shown on the
+  order success page as soon as payment clears; usually under a minute"
+  (success-page delivery is the only delivery that exists — there is **no**
+  fulfillment email in the current code, and copy must never promise one);
+  physical = "ships from our supplier in plain packaging; tracking by
+  email" (blind dropship stated as plain packaging, never as a fake
+  warehouse).
 - **Availability honesty:** in stock / low stock (real count threshold) /
-  sold out with a notify-me email capture (feeds the existing double opt-in
-  newsletter path, labeled as restock alerts).
+  sold out. A restock notify-me capture ships **only** once a product-aware,
+  consented restock subscription exists — the current newsletter signup
+  stores no product identifier and cannot notify anyone about a specific
+  product, so wiring the sold-out form to it would subscribe the buyer to a
+  newsletter under a false label. Building that product-aware record is its
+  own scoped task; until then, sold-out pages show no notify form.
 
 ### 4.3 Cart (`/cart`)
 - Line items with per-item delivery type and timing; quantity steppers;
@@ -113,7 +138,7 @@ payment gate, prices, or fulfillment logic.
 | Sold out (pool empty / stock 0) | Buy disabled, restock capture shown; never a dead button |
 | Key reserved during checkout | "Reserved while you check out (≈10 min)" on the success-return path |
 | Payment unpaid/async pending | Processing state; nothing delivered; copy says exactly that |
-| Medusa unreachable | Catalog serves last-rendered pages; buy buttons fail closed with a plain error (matches checkout's fail-closed behavior) |
+| Medusa unreachable | The catalog renders its designed "Catalog temporarily unavailable" state (the adapter's actual behavior: `cache: no-store`, no snapshot). No last-rendered fallback is promised — a stale-snapshot design, with freshness and price/stock safety rules, is future work requiring its own design |
 | Draft/unpublished product | 404 (adapter behavior — keep) |
 | Price below MAP in source data | Listing suppressed + flagged for operator; never rendered (hard rule from the e-store guide) |
 
@@ -136,16 +161,22 @@ payment gate, prices, or fulfillment logic.
 - **Phase 0 — Consolidation:** `/store` → `/shop` redirects, success-page
   move with redirect, design tokens extracted. *Acceptance:* old URLs
   redirect correctly on the live domain; no visual regression on `/shop`.
-- **Phase 1 — Medusa object pages:** `/shop/[slug]` generated from the
-  Medusa catalog; home lanes fed by Medusa categories. *Acceptance:* the
-  preview-lane checks pass on the hosted preview (edit propagates without
-  rebuild; draft 404s) and then on production after cutover.
-- **Phase 2 — Object-page selling kit:** sticky buy bar, evidence block,
-  delivery block, availability states. *Acceptance:* the sandbox payment
+- **Phase 1 — Medusa object pages (non-purchasable):** `/shop/[slug]`
+  generated from the Medusa catalog in the "Catalog preview — not yet for
+  sale" state; `/products/[handle]` redirects to it; home lanes fed by
+  Medusa categories. *Acceptance:* the preview-lane checks pass on the
+  hosted preview (edit propagates without rebuild; draft 404s; no cart or
+  buy control renders on any Medusa page).
+- **Phase 2 — Object-page selling kit (existing purchasable catalog):**
+  sticky buy bar, evidence block, delivery block, availability states on
+  the Stripe-eligible products' pages. *Acceptance:* the sandbox payment
   test (preview lane) passes end to end against the new page, including the
-  unpaid-delivers-nothing case.
+  unpaid-delivers-nothing case. Medusa pages gain buy controls **only**
+  when the §3 cutover gates are met, per product — that flip is a cutover
+  task, not a Phase 2 deliverable.
 - **Phase 3 — Field-test integration:** test cards on home + evidence blocks
-  sourced from published field tests; restock alerts wired. *Acceptance:*
+  sourced from published field tests; restock alerts wired **if** the
+  product-aware restock subscription (§4.2) has been built. *Acceptance:*
   one real field test published and rendering on its object page.
 
 ## 8. Out of scope (explicitly)
