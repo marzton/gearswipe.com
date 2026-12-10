@@ -50,7 +50,7 @@ test("results carry the search contract shape", () => {
   assert.equal(first.id, "windows-11-pro-key");
   assert.equal(first.name, "Windows 11 Pro Key");
   assert.equal(first.priceCents, 549);
-  assert.equal(first.url, "/store");
+  assert.equal(first.url, "/shop");
   assert.equal(typeof first.description, "string");
 
   const [quote] = searchCatalog("custom pc");
