@@ -149,9 +149,12 @@ payment gate, prices, or fulfillment logic.
 - Checkout itself is Stripe-hosted (unchanged). The GearSwipe-side work is
   the **handoff and the return**: a brief "taking you to secure checkout"
   state, and a success page that polls order status (existing behavior) and
-  renders three states distinctly: **paid → key displayed** (with copy
-  button + "save this" guidance), **processing → "payment confirming, this
-  page updates itself"**, **failed/expired → what happened + support path**.
+  renders three states distinctly: **fulfilled → key displayed** (the order
+  has been paid *and* fulfilled — payment alone never reaches this state;
+  fulfillment verifies the payment, then issues the key; with copy button +
+  "save this" guidance), **processing → "payment confirming / order being
+  fulfilled, this page updates itself"**, **failed/expired → what happened
+  + support path**.
 - No fulfillment email exists in the current code; if one is added later it
   is a separate, explicitly-scoped task — the success page remains the
   source of truth for delivery.
