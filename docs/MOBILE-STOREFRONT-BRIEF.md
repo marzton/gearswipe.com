@@ -27,3 +27,16 @@ Source only owned or supplier-authorized assets. Store originals and provenance/
 2. Tap an image, title or price area into the same correct product detail; Add to Cart is separate. Draft and unknown handles do not become public; suppressed navigation does not strand contact, subscribe, legal, cart or receipt links.
 3. Check approved imagery on mobile before release: correct SKU, responsive payloads, stable layout, useful alt text, missing-image fallback, and no unpublished media exposed.
 4. Keep cosmetic polish in a follow-up if the flow works. Broken links, incorrect commerce claims, leaking private data, or anything that crosses environments still block release. No deployment or merge authorization is implied.
+
+
+## Work queue
+
+- [ ] **Homepage and navigation:** coordinate with shop consolidation (#258); bold shared wordmark, featured catalog item and CTA, hide field-test surfaces without deleting records, preserve forms and footer/header links. Optional animated caret is later polish.
+- [ ] **Product interaction:** make cards open the shared detail page; add real gallery/specs/description/related items and keep Add to Cart separate; drafts 404.
+- [ ] **Product imagery:** approved GearSwipe-hosted assets, responsive variants, stable layout and private draft media; compare mobile requests and screenshots.
+- [ ] **Standard cart + Stripe staging checkout:** track #256 and #260, prove sandbox order, fulfillment, duplicate handling and refund before touching production.
+- [ ] **PayPal follow-up:** separate sandbox, webhook and reconciliation tests; no inactive button or live activation in the first pass.
+- [ ] **Private inventory-to-listing flow:** #259 Phase 0 only now; separate gates for review UI, draft push and operator listing.
+- [ ] **Holiday dropship/Amazon candidate:** one evidence-backed SKU in draft; no listing or purchase without the owner’s go-ahead.
+
+Keep these as the handoff checklist until GitHub Issues is available. Link each implementation PR to its work item and attach mobile evidence where relevant.
