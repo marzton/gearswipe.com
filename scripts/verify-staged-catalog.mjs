@@ -5,11 +5,15 @@ const handlePattern = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 
 /**
  * Presence checks run on rendered content only, never on raw HTML
- * substrings: script/style blocks and site chrome (nav, footer) are
- * stripped first, then the title must appear as text inside an anchor or
- * heading element, and product links must be real anchor hrefs. A title
- * that appears only in JSON-LD, a script block, or page chrome does not
- * count as the fixture being rendered.
+ * substrings, and comparisons are exact: script/style blocks and site
+ * chrome (nav, footer) are stripped first, then the shop anchor linking to
+ * the published product must carry text exactly equal to the expected
+ * title, and a heading on the product page must equal it exactly
+ * (whitespace-normalized). A title that appears only in JSON-LD, a script
+ * block, or page chrome does not count as the fixture being rendered, and
+ * neither does a longer heading or link text that merely contains the
+ * title — so a legitimate rename ("Sample" -> "Sample Pro") verifies
+ * cleanly instead of the old title substring-matching inside the new one.
  */
 const stripNonRendered = (html) => html
   .replace(/<!--[\s\S]*?-->/g, " ")
@@ -32,31 +36,31 @@ const renderedTextOf = (innerHtml) => decodeEntities(innerHtml.replace(/<[^>]*>/
 
 const normalizeLabel = (label) => label.replace(/\s+/g, " ").trim();
 
-/** Text content of every anchor and heading element, in document order. */
-const renderedTexts = (html) => {
-  const texts = [];
-  const elementPattern = /<(a|h[1-6])\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+/** Rendered heading texts and anchors ({ attrs, text }), in document order. */
+const renderedElements = (html) => {
+  const headings = [];
+  const anchors = [];
+  const elementPattern = /<(a|h[1-6])\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
   let match;
   while ((match = elementPattern.exec(html)) !== null) {
-    texts.push(renderedTextOf(match[2]));
+    const text = renderedTextOf(match[3]);
+    if (match[1].toLowerCase() === "a") anchors.push({ attrs: match[2], text });
+    else headings.push(text);
   }
-  return texts;
+  return { headings, anchors };
 };
 
-/** Pathnames of every anchor href, resolved against the page origin. */
-const anchorPaths = (html, origin) => {
-  const paths = [];
-  const hrefPattern = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
-  let match;
-  while ((match = hrefPattern.exec(html)) !== null) {
-    const href = decodeEntities(match[1] ?? match[2] ?? match[3] ?? "");
-    try {
-      paths.push(new URL(href, origin).pathname);
-    } catch {
-      // An unresolvable href is not a rendered product link.
-    }
+/** An anchor's href pathname resolved against the page origin, or null. */
+const anchorPath = (attrs, origin) => {
+  const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+  if (!hrefMatch) return null;
+  const href = decodeEntities(hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? "");
+  try {
+    return new URL(href, origin).pathname;
+  } catch {
+    // An unresolvable href is not a rendered product link.
+    return null;
   }
-  return paths;
 };
 
 function preview(url) {
@@ -76,28 +80,30 @@ const normalizeOrigin = (value) => {
 };
 
 /**
- * Credential headers are only ever sent to an explicitly approved staging
- * origin. A header counts as credential-bearing when its name (lowercased)
- * starts with "cf-access-" or contains "authorization", "cookie",
- * "api-key"/"apikey", "token", "secret", "password", or "credential". The
- * approved list comes from the operator (STAGED_CATALOG_ALLOWED_ORIGINS in
- * the CLI); if any credential header is present and the target is not on
- * the list, refuse before any request is made. An unparseable allowlist
- * entry approves nothing. Only the caller-supplied headers are inspected —
- * the headers the verifier adds itself (accept, cache-control) are not
- * credentials and never trip this guard.
+ * Caller-supplied headers are default-deny: a name blocklist cannot
+ * guarantee coverage for custom credential headers, so the verifier accepts
+ * ONLY the explicitly supported names — the Cloudflare Access pair. Any
+ * other caller-supplied header name refuses before any request, naming the
+ * unsupported header, regardless of the target origin. The supported pair
+ * is additionally only ever sent to an explicitly approved staging origin:
+ * the approved list comes from the operator (STAGED_CATALOG_ALLOWED_ORIGINS
+ * in the CLI); if the pair is present and the target is not on the list,
+ * refuse before any request is made. An unparseable allowlist entry
+ * approves nothing. Only the caller-supplied headers are inspected — the
+ * headers the verifier adds itself (accept, cache-control) are unaffected.
  */
-const credentialHeaderPattern =
-  /authorization|cookie|api-key|apikey|token|secret|password|credential/;
+const supportedCallerHeaders = new Set(["cf-access-client-id", "cf-access-client-secret"]);
 
-const isCredentialHeader = (name) => {
-  const lower = name.toLowerCase();
-  return lower.startsWith("cf-access-") || credentialHeaderPattern.test(lower);
-};
-
-function assertCredentialsApproved(origin, headers, approvedOrigins) {
-  const sendsCredentials = Object.keys(headers).some(isCredentialHeader);
-  if (!sendsCredentials) return;
+function assertHeadersApproved(origin, headers, approvedOrigins) {
+  const names = Object.keys(headers);
+  for (const name of names) {
+    if (!supportedCallerHeaders.has(name.toLowerCase())) {
+      throw new Error(
+        `Refusing to send the unsupported caller header "${name}": only the Cloudflare Access pair (CF-Access-Client-Id, CF-Access-Client-Secret) may be supplied.`,
+      );
+    }
+  }
+  if (names.length === 0) return;
   const approved = new Set();
   for (const entry of approvedOrigins) {
     try {
@@ -116,7 +122,7 @@ function assertCredentialsApproved(origin, headers, approvedOrigins) {
 /** Read only. Run twice around a known Medusa title edit with the same Worker version. */
 export async function verifyStagedCatalog({ url, published, draft, title, oldTitle, headers = {}, approvedOrigins = [] }, fetcher = fetch) {
   const origin = preview(url);
-  assertCredentialsApproved(origin, headers, approvedOrigins);
+  assertHeadersApproved(origin, headers, approvedOrigins);
   if (![published, draft].every((value) => typeof value === "string" &&
       value.length <= 160 && handlePattern.test(value)) || published === draft ||
       typeof title !== "string" || !title.trim() || title.length > 250 ||
@@ -137,16 +143,22 @@ export async function verifyStagedCatalog({ url, published, draft, title, oldTit
   const [rawShopHtml, rawProductHtml] = await Promise.all([shop.text(), product.text()]);
   const shopHtml = stripNonRendered(rawShopHtml);
   const productHtml = stripNonRendered(rawProductHtml);
-  const shopLinks = anchorPaths(shopHtml, origin);
-  const shopTexts = renderedTexts(shopHtml);
-  const productTexts = renderedTexts(productHtml);
-  const titleRenderedIn = (texts) => texts.some((text) => text.includes(normalizeLabel(title)));
-  if (!shopLinks.includes("/products/" + published) || !titleRenderedIn(shopTexts) ||
-      !titleRenderedIn(productTexts) || shopLinks.includes("/products/" + draft)) {
+  const shopAnchors = renderedElements(shopHtml).anchors
+    .map((anchor) => ({ path: anchorPath(anchor.attrs, origin), text: anchor.text }));
+  const productHeadings = renderedElements(productHtml).headings;
+  const expectedTitle = normalizeLabel(title);
+  const publishedLink = shopAnchors.find((anchor) => anchor.path === "/products/" + published);
+  const titleOnShopLink = publishedLink !== undefined && publishedLink.text === expectedTitle;
+  const titleOnProduct = productHeadings.some((text) => text === expectedTitle);
+  const draftIsPublic = shopAnchors.some((anchor) => anchor.path === "/products/" + draft);
+  if (!titleOnShopLink || !titleOnProduct || draftIsPublic) {
     throw new Error("Published fixture is missing or stale, or the draft link is public.");
   }
-  if (oldTitle && productTexts.some((text) => text.includes(normalizeLabel(oldTitle)))) {
-    throw new Error("The old title is still present.");
+  if (oldTitle) {
+    const expectedOldTitle = normalizeLabel(oldTitle);
+    const oldTitlePresent = productHeadings.some((text) => text === expectedOldTitle) ||
+      (publishedLink !== undefined && publishedLink.text === expectedOldTitle);
+    if (oldTitlePresent) throw new Error("The old title is still present.");
   }
   return { shop: shop.status, published: product.status, draft: unpublished.status, expectedTitle: true };
 }

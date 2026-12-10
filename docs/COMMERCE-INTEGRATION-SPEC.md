@@ -4,8 +4,11 @@ in a PR, enabled configuration, and a verified live transaction are different
 states. Do not mark a later state complete on evidence from an earlier one.
 
 ## Ownership and environment boundaries
-- The storefront stays on Cloudflare Workers. Medusa is the proposed canonical
-  catalog and product editor, running on a separate Node/PostgreSQL service.
+- The storefront stays on Cloudflare Workers. GearSwipe's own records, keyed
+  by `gs_id`, are the canonical catalog; Medusa is a replaceable downstream
+  provider — a product editor and publishing target GearSwipe pushes to, and
+  a source of evidence — never the canonical catalog. It runs on a separate
+  Node/PostgreSQL service.
   GearSwipe renders shared routes from product records, not from per-item source
   files. No checkout migration is implied by catalog adoption.
 - Stripe remains the only payment processor. D1 is the current GearSwipe

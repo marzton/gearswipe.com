@@ -40,49 +40,39 @@ test("refuses to send Access credentials to an origin that is not approved", asy
   assert.equal(calls, 0);
 });
 
-test("refuses to send a non-Access credential header to an unapproved origin", async () => {
+test("refuses unsupported caller headers by name, approved origin or not", async () => {
   let calls = 0;
   const counting = async () => { calls += 1; return html("x"); };
-  for (const headers of [
-    { Authorization: "Bearer test-token" },
-    { "X-Api-Key": "test-key" },
-    { Cookie: "session=test" },
+  for (const [name, headers] of [
+    ["Authorization", { Authorization: "Bearer test-token" }],
+    ["X-Api-Key", { "X-Api-Key": "test-key" }],
+    ["Cookie", { Cookie: "session=test" }],
   ]) {
-    await assert.rejects(
-      verifyStagedCatalog({ ...input, headers }, counting),
-      /Refusing to send credential headers/,
-    );
+    const namesHeader = new RegExp(`unsupported caller header "${name}"`);
+    await assert.rejects(verifyStagedCatalog({ ...input, headers }, counting), namesHeader);
     await assert.rejects(
       verifyStagedCatalog({ ...input, headers, approvedOrigins: ["https://other-preview.example"] }, counting),
-      /Refusing to send credential headers/,
+      namesHeader,
+    );
+    // An approved target origin does not rescue an unsupported header.
+    await assert.rejects(
+      verifyStagedCatalog({ ...input, headers, approvedOrigins: ["https://catalog-preview.example"] }, counting),
+      namesHeader,
     );
   }
   assert.equal(calls, 0);
 });
 
-test("sends a non-Access credential header to an explicitly approved origin", async () => {
-  const result = await verifyStagedCatalog(
-    { ...input, headers: { Authorization: "Bearer test-token" }, approvedOrigins: ["https://catalog-preview.example"] },
-    async (url, options) => {
-      assert.equal(options.headers.Authorization, "Bearer test-token");
-      if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Updated sample</a>');
-      if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
-      return html("Not found", 404);
-    },
+test("refuses an invented custom header even to an approved origin", async () => {
+  let calls = 0;
+  await assert.rejects(
+    verifyStagedCatalog(
+      { ...input, headers: { "x-vendor-auth": "test" }, approvedOrigins: ["https://catalog-preview.example"] },
+      async () => { calls += 1; return html("x"); },
+    ),
+    /unsupported caller header "x-vendor-auth"/,
   );
-  assert.equal(result.published, 200);
-});
-
-test("non-credential caller headers do not trip the origin guard", async () => {
-  const result = await verifyStagedCatalog(
-    { ...input, headers: { "X-Preview-Probe": "1" } },
-    async (url) => {
-      if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Updated sample</a>');
-      if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
-      return html("Not found", 404);
-    },
-  );
-  assert.equal(result.published, 200);
+  assert.equal(calls, 0);
 });
 
 test("sends Access credentials to an explicitly approved staging origin", async () => {
@@ -135,4 +125,38 @@ test("rejects a visible draft and a stale product title", async () => {
         html("Draft", visibleDraft ? 200 : 404);
   await assert.rejects(verifyStagedCatalog(input, fake(true)), /Draft route/);
   await assert.rejects(verifyStagedCatalog(input, fake(false)), /stale/);
+});
+
+test("a legitimate rename verifies cleanly: the old title is not a substring match", async () => {
+  const renamed = { url: input.url, published: "fixture-one", draft: "fixture-two", title: "Sample Pro", oldTitle: "Sample" };
+  const result = await verifyStagedCatalog(renamed, async (url) => {
+    if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Sample Pro</a>');
+    if (url.pathname === "/products/fixture-one") return html("<h1>Sample Pro</h1>");
+    return html("Not found", 404);
+  });
+  assert.deepEqual(result, { shop: 200, published: 200, draft: 404, expectedTitle: true });
+});
+
+test("a heading that merely contains the title as a substring does not satisfy the title check", async () => {
+  const shorter = { url: input.url, published: "fixture-one", draft: "fixture-two", title: "Sample" };
+  await assert.rejects(
+    verifyStagedCatalog(shorter, async (url) => {
+      if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Sample</a>');
+      if (url.pathname === "/products/fixture-one") return html("<h1>Sample Pro</h1>");
+      return html("Not found", 404);
+    }),
+    /missing or stale/,
+  );
+});
+
+test("a shop link whose text merely contains the title does not satisfy the title check", async () => {
+  const shorter = { url: input.url, published: "fixture-one", draft: "fixture-two", title: "Sample" };
+  await assert.rejects(
+    verifyStagedCatalog(shorter, async (url) => {
+      if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Sample Pro</a>');
+      if (url.pathname === "/products/fixture-one") return html("<h1>Sample</h1>");
+      return html("Not found", 404);
+    }),
+    /missing or stale/,
+  );
 });
