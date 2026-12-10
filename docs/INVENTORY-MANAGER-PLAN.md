@@ -53,11 +53,11 @@ One `inventory_records` row per source product, keyed by `gs_id`, unique on
 | Field group | Fields |
 |---|---|
 | Identity | `gs_id`, `source_provider` (e.g. `petra`, `dh`, `ingram`, `url-intake`), `source_id` (supplier SKU), `upc` (nullable; primary dedupe key when present) |
-| Source evidence | `source_title`, `source_description`, `source_url`, `source_payload_hash`, `retrieved_at`, `normalization_version`, `confidence` |
+| Source evidence (explicit, required) | `source_title`, `source_description`, `source_url`, `source_evidence_ref` (where the raw evidence is retained — feed file + row number, export file + line, or the stored payload blob key), `source_payload_hash` (hash of the raw source row/payload as received), `retrieved_at`, `normalization_version`, `confidence`. A record with no `source_evidence_ref` cannot leave `imported` — every commercial on the record must trace to retained evidence, not to a memory of it |
 | Commercials | `dealer_cost_cents`, `msrp_cents`, `map_cents` (nullable), `currency` |
 | Availability | `qty_on_hand`, `po_eta_date` (nullable), `availability_checked_at` |
 | Operator fields | `dropship_eligible` (`unknown` / `confirmed` / `no` — per-item, set by the operator from supplier confirmation; **no feed carries this**), `eligibility_note`, `eligibility_confirmed_at` |
-| GearSwipe fields | `gs_title`, `gs_description`, `category`, `medusa_product_id` (nullable, set on push) |
+| GearSwipe fields | `gs_title`, `gs_description`, `category`, `approved_selling_price_cents` (nullable until approval; set **only** by the operator at the `approved` transition — never computed from source fields, never auto-derived from cost/MSRP/MAP; every push and listing reads this field and no other price), `medusa_product_id` (nullable, set on push) |
 | Lifecycle | `state` (see §4), `state_changed_at`, `approved_by`, `approved_at` |
 
 Digital keys are **out of this table's scope**: the license pool
@@ -122,9 +122,11 @@ across providers flagged for operator merge decision.
 
 - Push acts only on `approved` records; creates or updates a Medusa
   **draft** via the Medusa admin API; stores the returned product id.
-- Prices pushed are GearSwipe's approved prices — never raw source fields,
-  and never below MAP (a below-MAP approved price blocks the push with an
-  operator-visible error).
+- Prices pushed are the record's `approved_selling_price_cents` — never a
+  raw source field and never a value computed at push time — and never
+  below MAP (a below-MAP approved price blocks the push with an
+  operator-visible error). A record with no approved selling price cannot
+  be pushed.
 - Push is idempotent: re-pushing updates the same draft, never duplicates.
 - Rollback is trivial by design: drafts are invisible to the storefront
   until the separate cutover process promotes them.
