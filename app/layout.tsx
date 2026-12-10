@@ -20,6 +20,9 @@ export const metadata: Metadata = {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",
   },
+  other: {
+    "google-adsense-account": "ca-pub-5105781580031290",
+  },
 };
 
 export default function RootLayout({
