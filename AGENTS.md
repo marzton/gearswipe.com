@@ -42,6 +42,15 @@ Every imported datum should preserve:
 
 Provider-specific fields must not leak into the canonical object schema except through explicitly versioned source metadata.
 
+## Storefront publishing boundary
+
+Products, variants, collections, and campaign content are data, not source-code
+routes. Render them through shared storefront templates by slug. Add or edit
+products through the authorized catalog workflow, not a new `app/<product>/page.tsx`
+or a checked-in product card. An agent may prepare a draft; it must not publish
+a listing or turn on checkout without authorization. Keep interest-only drafts
+non-purchasable.
+
 ## Object-first model
 
 Prefer entities + relationships over rigid category trees.

@@ -8,49 +8,8 @@ export const runtime = "edge";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const DEFAULT_SUBSCRIBE_SOURCE = "gearswipe-subscribe";
-const SUBSCRIBE_SOURCES = new Set([
-  DEFAULT_SUBSCRIBE_SOURCE,
-  "carpe-diem-interest",
-  "carpe-diem-concierge",
-]);
-
-const CAPTURE_METADATA_FIELDS = [
-  ["size", "size"],
-  ["recipient", "recipient"],
-  ["budgetRange", "budgetRange"],
-  ["utm_source", "utmSource"],
-  ["utm_medium", "utmMedium"],
-  ["utm_campaign", "utmCampaign"],
-] as const;
-
 function asString(value: FormDataEntryValue | null | undefined) {
   return typeof value === "string" ? value.trim() : "";
-}
-
-function subscribeSource(value: FormDataEntryValue | null | undefined) {
-  const source = asString(value);
-  return SUBSCRIBE_SOURCES.has(source) ? source : DEFAULT_SUBSCRIBE_SOURCE;
-}
-
-function captureMetadata(formData: FormData | null) {
-  if (!formData) return undefined;
-
-  const metadata = Object.fromEntries(
-    CAPTURE_METADATA_FIELDS.flatMap(([formField, metadataField]) => {
-      const value = asString(formData.get(formField)).slice(0, 160);
-      return value ? [[metadataField, value]] : [];
-    }),
-  );
-
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
-}
-
-function metadataSummary(metadata: Record<string, string> | undefined) {
-  if (!metadata) return "";
-  return Object.entries(metadata)
-    .map(([key, value]) => `${key}: ${value}`)
-    .join("\n");
 }
 
 function json(message: string, status = 200, extra: Record<string, unknown> = {}) {
@@ -65,13 +24,11 @@ export async function POST(request: NextRequest) {
     const formData = await request.clone().formData().catch(() => null);
     const email = asString(formData?.get("email")).toLowerCase();
     const name = asString(formData?.get("name"));
-    const source = subscribeSource(formData?.get("source"));
-    const metadata = captureMetadata(formData);
     const turnstileToken = asString(formData?.get("cf-turnstile-response"));
     const response = await runtimeEnv.GS_API.fetch(new Request("https://gs-api.internal/v1/forms/newsletter/submissions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, name, source, turnstileToken, ...(metadata ? { metadata } : {}) }),
+      body: JSON.stringify({ email, name, source: "gearswipe-subscribe", turnstileToken }),
     }));
     return new Response(response.body, { status: response.status, headers: response.headers });
   }
@@ -85,8 +42,6 @@ export async function POST(request: NextRequest) {
 
   const workspace = asString(formData.get("workspace")) === "Gold Shore" ? "Gold Shore" : "Gearswipe";
   const email = asString(formData.get("email")).toLowerCase();
-  const source = subscribeSource(formData.get("source"));
-  const metadata = captureMetadata(formData);
 
   if (!emailPattern.test(email)) {
     return json("Please enter a valid email address.", 400, {
@@ -101,15 +56,9 @@ export async function POST(request: NextRequest) {
   await sendMailRouteNotification({
     route: resolveMailRoute(workspace, "subscribe"),
     subject: `${workspace} newsletter signup`,
-name: asString(formData.get("name")),
+    name: "",
     email,
-    message: [
-      `Newsletter signup received for ${workspace}.`,
-      `Source: ${source}.`,
-      metadataSummary(metadata),
-    ]
-      .filter(Boolean)
-      .join("\n"),
+    message: `Newsletter signup received for ${workspace}.`,
     formType: "subscribe",
   }).catch(() => null);
 
@@ -117,7 +66,6 @@ name: asString(formData.get("name")),
     ok: true,
     message: "Subscription saved. Check your inbox for updates.",
     workspace,
-    source,
     route: result.route,
     storage: result.source,
   });
