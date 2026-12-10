@@ -22,7 +22,7 @@ export default function PrivacyPage() {
       <h2>Security and updates</h2>
       <p>We use reasonable administrative and technical measures designed to protect information. No online service can guarantee absolute security. We may update this notice as the service or legal requirements change; the effective date above will be updated when we do.</p>
       <h2>Contact</h2>
-      <p>For privacy questions, contact <a href="mailto:admin@gearswipe.com">admin@gearswipe.com</a>. Do not send passwords, API keys, payment credentials, or other secrets by email. You can also use the <Link href="/store">GearSwipe contact form</Link>.</p>
+      <p>For privacy questions, contact <a href="mailto:admin@gearswipe.com">admin@gearswipe.com</a>. Do not send passwords, API keys, payment credentials, or other secrets by email. You can also use the <Link href="/shop#contact">GearSwipe contact form</Link>.</p>
     </LegalLayout>
   );
 }

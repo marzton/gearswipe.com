@@ -22,7 +22,7 @@ export default function TermsPage() {
       <h2>Availability and changes</h2>
       <p>We may update, suspend, or discontinue features. Public content and services are provided on an “as available” basis unless separate written terms say otherwise. We may update these terms by publishing a revised effective date.</p>
       <h2>Contact</h2>
-      <p>Questions about these terms can be sent to <a href="mailto:admin@gearswipe.com">admin@gearswipe.com</a> or through the <Link href="/store">contact form</Link>. Do not send credentials or payment information by email.</p>
+      <p>Questions about these terms can be sent to <a href="mailto:admin@gearswipe.com">admin@gearswipe.com</a> or through the <Link href="/shop#contact">contact form</Link>. Do not send credentials or payment information by email.</p>
     </LegalLayout>
   );
 }
