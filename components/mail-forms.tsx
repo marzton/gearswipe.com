@@ -9,10 +9,16 @@ import { TurnstileField } from "./turnstile-field";
  *
  * These lived on /store until the Phase 0 shop consolidation
  * (docs/SHOP-UX-PLAN.md §3) moved them to /shop: the contact form in the
- * Contact section, the subscribe form in the shop footer. Their behavior is
- * unchanged — the contact form posts to /api/contact and the subscribe form
- * posts to /api/subscribe with its Turnstile field, exactly as both behaved
- * on /store.
+ * Contact section, the subscribe form in the shop footer. The contact form
+ * posts to /api/contact and the subscribe form posts to /api/subscribe
+ * with its Turnstile field, exactly as both behaved on /store.
+ *
+ * Both endpoints store the submission first, then attempt a notification
+ * email and report its outcome as `notification`
+ * ("accepted" | "failed" | "not_configured" — provider acceptance, never
+ * delivery). The forms render that truthfully: full success only when the
+ * notification was accepted; a "notice" state when the submission was
+ * saved but the notification was not sent.
  */
 
 function SectionLabel({ children }: { children: ReactNode }) {
@@ -24,7 +30,7 @@ function SectionLabel({ children }: { children: ReactNode }) {
 }
 
 type FormState = {
-  status: "idle" | "submitting" | "success" | "error";
+  status: "idle" | "submitting" | "success" | "notice" | "error";
   message: string;
 };
 
@@ -33,9 +39,36 @@ const idleState: FormState = { status: "idle", message: "" };
 function statusClass(status: FormState["status"]) {
   return status === "success"
     ? "border-[#b8d8c2] bg-[#eef7ef] text-[#1c5536]"
-    : status === "error"
-      ? "border-[#efc1c1] bg-[#f8efef] text-[#8a1f1f]"
-      : "border-gs-hairline bg-white text-gs-muted";
+    : status === "notice"
+      ? "border-[#e3d9a8] bg-[#faf6e3] text-[#6a5c14]"
+      : status === "error"
+        ? "border-[#efc1c1] bg-[#f8efef] text-[#8a1f1f]"
+        : "border-gs-hairline bg-white text-gs-muted";
+}
+
+type MailFormPayload = {
+  ok?: boolean;
+  message?: string;
+  notification?: "accepted" | "failed" | "not_configured";
+} | null;
+
+// The submission was stored either way once `ok` is true; only the
+// notification outcome decides between full success and the notice state.
+function storedState(
+  payload: MailFormPayload,
+  successFallback: string,
+  noticeFallback: string,
+): FormState {
+  if (payload?.notification && payload.notification !== "accepted") {
+    return {
+      status: "notice",
+      message: payload.message ?? noticeFallback,
+    };
+  }
+  return {
+    status: "success",
+    message: payload?.message ?? successFallback,
+  };
 }
 
 export function ContactForm() {
@@ -54,9 +87,7 @@ export function ContactForm() {
       body: formData,
     });
 
-    const payload = (await response.json().catch(() => null)) as
-      | { ok?: boolean; message?: string }
-      | null;
+    const payload = (await response.json().catch(() => null)) as MailFormPayload;
 
     if (!response.ok || !payload?.ok) {
       setContactState({
@@ -67,10 +98,13 @@ export function ContactForm() {
     }
 
     form.reset();
-    setContactState({
-      status: "success",
-      message: payload.message ?? "Message routed successfully.",
-    });
+    setContactState(
+      storedState(
+        payload,
+        "Thanks — your message has been saved and the notification sent.",
+        "Thanks — your message has been saved.",
+      ),
+    );
   }
 
   return (
@@ -178,9 +212,7 @@ export function SubscribeForm() {
       body: formData,
     });
 
-    const payload = (await response.json().catch(() => null)) as
-      | { ok?: boolean; message?: string }
-      | null;
+    const payload = (await response.json().catch(() => null)) as MailFormPayload;
 
     if (!response.ok || !payload?.ok) {
       setSubscribeState({
@@ -191,10 +223,9 @@ export function SubscribeForm() {
     }
 
     form.reset();
-    setSubscribeState({
-      status: "success",
-      message: payload.message ?? "Subscription saved.",
-    });
+    setSubscribeState(
+      storedState(payload, "Subscription saved.", "Subscription saved."),
+    );
   }
 
   return (

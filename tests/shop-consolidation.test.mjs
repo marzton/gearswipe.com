@@ -122,14 +122,26 @@ test("contact submissions still reach /api/contact with /store-era behavior", as
     formData.set("subject", "Phase 0 proof");
     formData.set("message", "Proving the contact form still routes.");
 
-    const response = await fetchPath(worker, "/api/contact", {
-      method: "POST",
-      body: formData,
-    });
+    // No RESEND_API_KEY in the test environment: the submission is stored
+    // and the response must say so truthfully — saved, notification not
+    // configured — instead of the old unconditional "routed" success.
+    const savedKey = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    let response;
+    try {
+      response = await fetchPath(worker, "/api/contact", {
+        method: "POST",
+        body: formData,
+      });
+    } finally {
+      if (savedKey !== undefined) process.env.RESEND_API_KEY = savedKey;
+    }
     assert.equal(response.status, 200);
     const payload = await response.json();
     assert.equal(payload.ok, true);
-    assert.equal(payload.message, "Thanks — your message has been routed.");
+    assert.equal(payload.notification, "not_configured");
+    assert.match(payload.message, /has been saved/);
+    assert.doesNotMatch(payload.message, /notification sent/);
 
     const invalid = new FormData();
     invalid.set("workspace", "Gearswipe");
