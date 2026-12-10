@@ -133,7 +133,7 @@ across providers flagged for operator merge decision.
 
 ## 7. Push to Medusa
 
-- Push acts only on `approved` records; creates or updates a Medusa
+- Push acts only on `approved` records with `dropship_eligible=confirmed` for physical products; creates or updates a Medusa
   **draft** via the Medusa admin API; stores the returned product id.
 - Prices pushed are the record's `approved_selling_price_cents` — never a
   raw source field and never a value computed at push time — and never
