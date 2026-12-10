@@ -139,11 +139,28 @@ shown. No bulk "approve all." Bulk import is fine; bulk approval is not.
 
 ## 9. Build phases (each verified against its acceptance)
 
+**Scope control:** only Phase 0 is recommended at this time. Each later
+phase requires its own explicit approval before work starts; approval of
+this spec is approval of Phase 0's scope only.
+
 - **Phase 0 — Data layer + Petra importer.** Table + importer CLI for the
-  Petra feed; mechanical checks; run records. *Acceptance:* importing the
-  real Dec 10 feed produces the expected record counts (2,167 rows in;
-  dedupe and flag counts match the existing feed analysis), and a second
-  import of the same file changes nothing (idempotent).
+  Petra feed; mechanical checks; run records; the lifecycle states exist
+  at the data layer from day one (set directly or via CLI — the review UI
+  is Phase 1, but the importer's respect for record states is a Phase 0
+  property). *Acceptance:*
+  1. Importing the real Dec 10 feed produces the expected record counts
+     (2,167 rows in; dedupe and flag counts match the existing feed
+     analysis).
+  2. **Identical re-import test:** importing the same file a second time
+     changes nothing — zero records modified, zero state changes, and the
+     run record reports zero diffs.
+  3. **Changed-row re-import test:** with records pre-seeded in `approved`
+     and `rejected` states, importing a feed in which those rows' source
+     values changed must (a) record the changes as pending diff proposals,
+     (b) leave the approved record's approved values untouched, and
+     (c) leave the rejected record `rejected` — a changed supplier row
+     never revives a rejected item and never overwrites an approved value.
+     Genuinely new rows still enter as `imported`.
 - **Phase 1 — Review queue UI.** Queue + detail + approve/reject +
   eligibility fields. *Acceptance:* an operator can take one Petra record
   from `imported` to `approved` end to end, with provenance visible
