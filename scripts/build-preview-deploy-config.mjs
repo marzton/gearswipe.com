@@ -31,6 +31,11 @@ import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PRODUCTION_DB_ID = "f6a19265-b859-4573-8815-5e1907a519e3";
+// The one canonical preview database. The preview config must point at
+// exactly this id — a differently-named check is not enough, because the
+// name in the toml can stay "gearswipe-preview" while the id is edited to
+// some other database.
+const PREVIEW_DB_ID = "813e176c-47df-4de7-a5e5-435f7069c851";
 
 const previewToml = readFileSync(join(root, "wrangler.preview.toml"), "utf8");
 const dbName = previewToml.match(/database_name\s*=\s*"([^"]+)"/)?.[1];
@@ -42,6 +47,11 @@ if (dbName !== "gearswipe-preview" || !dbId) {
 }
 if (dbId === PRODUCTION_DB_ID) {
   throw new Error("REFUSING: preview config points at the production database id.");
+}
+if (dbId !== PREVIEW_DB_ID) {
+  throw new Error(
+    `REFUSING: preview config database_id "${dbId}" is not the canonical preview database (${PREVIEW_DB_ID}).`,
+  );
 }
 
 const built = JSON.parse(readFileSync(join(root, "dist/server/wrangler.json"), "utf8"));
