@@ -30,7 +30,7 @@ is not changed by anything in this runbook.
 | Preview Worker config | `wrangler.preview.toml` → Worker name `gearswipe-preview`, no routes, no production bindings |
 | Preview database | D1 **`gearswipe-preview`** (`813e176c-47df-4de7-a5e5-435f7069c851`) — created in the Cloudflare account; production DB is `gearswipe` (`f6a19265-…`) and is never referenced by the preview config's binding |
 | Schema | All 8 repo migrations applied to the preview DB and recorded in its `d1_migrations` table (24 tables, incl. `gearswipe_license_keys`, `gearswipe_orders`) |
-| Test key | Exactly one, seeded and verified in the preview DB: product `windows-11-pro-key`, value `TEST-DO-NOT-REDEEM-GEARSWIPE-PREVIEW-0001`, status `available`. Re-seed any time with `npm run preview:seed` (remote) or `npm run preview:seed:local` (idempotent). `scripts/seed-preview-db.sh` requires an explicit `--remote` or `--local` — there is no default mode — refuses unless the preview config binds the canonical preview database id, and in remote mode first resolves the UUID Cloudflare actually holds for the database named `gearswipe-preview` (`wrangler d1 list --json`) and refuses on any mismatch or unresolvable lookup, so a seed can only land in the verified preview database |
+| Test key | Exactly one, seeded and verified in the preview DB: product `windows-11-pro-key`, value `TEST-DO-NOT-REDEEM-GEARSWIPE-PREVIEW-0001`, status `available`. Re-seed any time with `npm run preview:seed` (remote) or `npm run preview:seed:local` (idempotent). `scripts/seed-preview-db.sh` requires an explicit `--remote` or `--local` — there is no default mode — refuses unless the preview config's **parsed** `DB` binding (the actual `[[d1_databases]]` entry with `binding = "DB"`, read structurally, so the canonical id sitting in a comment or another binding does not count) is the canonical preview database, and in remote mode first resolves the UUID Cloudflare actually holds for the database named `gearswipe-preview` (`wrangler d1 list --json`) and refuses on any mismatch or unresolvable lookup, so a seed can only land in the verified preview database |
 | Webhook handler | Already in the codebase: `POST /api/stripe/webhook` (`app/api/stripe/webhook/route.ts`). `GET` on it returns the route's own `405 Method not allowed` — the cheapest proof the route is live on a deployment |
 | Local verification | Exercised locally Dec 10, 2026 via the app's own dev path (`vinext dev`, Miniflare D1 with all migrations + the same seed applied): `GET /` → 200; `GET /store` → 200 with the Windows 11 Pro product buyable; `GET /api/stripe/webhook` → **405** `{"ok":false,"message":"Method not allowed."}`; `POST /api/stripe/webhook` with no secrets → `stripe_not_configured` (fails closed); `POST /api/store/checkout` with no secrets → `503 stripe_not_configured` and **no order created**, test key still `available`. The deploy package was also validated: `npm run preview:deploy`'s config step + `wrangler deploy --dry-run` succeed (see §2 step 0) |
 
@@ -63,10 +63,20 @@ binding: it resolves the UUID Cloudflare actually holds for the database
 named `gearswipe-preview` (`wrangler d1 list --json`) and refuses if that
 UUID is not the canonical preview id in `wrangler.preview.toml` — or if
 the lookup cannot be resolved at all, which is why this step needs
-Cloudflare access configured, not just a checkout. The emitted config
-carries the built config's `compatibility_date` and
-`compatibility_flags` through unchanged; the generator asserts this
-before writing, and `tests/preview-test-env.test.mjs` covers it.
+Cloudflare access configured, not just a checkout. The binding checks
+are structural on both sides: the generator parses `wrangler.preview
+.toml` and validates its actual `DB` binding entry, and it validates the
+built config's parsed `DB` binding is the production database it exists
+to rewrite — a matching id in a comment or another binding satisfies
+neither check. The emitted config carries the built config's
+`compatibility_date` and `compatibility_flags` through unchanged, and
+the generator asserts this before writing — but preservation is only
+half the rule: the built config must also **contain** the compatibility
+settings the SSR runtime needs (a pinned `compatibility_date` plus the
+flags `nodejs_compat` and `enable_nodejs_process_v2`). A built config
+missing any of them is refused, with the missing flag named, rather
+than faithfully copied. `tests/preview-test-env.test.mjs` covers all of
+this.
 
 Do **not** substitute `wrangler deploy --config wrangler.preview.toml`:
 wrangler would try to bundle `worker/index.ts` itself and fail on

@@ -9,12 +9,18 @@
 # usage message before anything executes: a seed must never land in a
 # database the operator did not explicitly choose.
 #
-# Safety: this script refuses to run unless wrangler.preview.toml still
-# binds the database named "gearswipe-preview" AND the canonical preview
-# database id (813e176c-47df-4de7-a5e5-435f7069c851). The name check alone
-# is not enough: the id could be edited to another database while the
-# name stays "gearswipe-preview", and the seed would land in the wrong
-# database while everything still looked like preview.
+# Safety: this script refuses to run unless the PARSED DB binding in
+# wrangler.preview.toml — the actual [[d1_databases]] entry with
+# binding = "DB" — is the database named "gearswipe-preview" with the
+# canonical preview database id (813e176c-47df-4de7-a5e5-435f7069c851).
+# The check is structural, not a text scan: the canonical id appearing in
+# a comment, in another binding, or anywhere else in the file does not
+# satisfy it. The name check alone would not be enough either: the id
+# could be edited to another database while the name stays
+# "gearswipe-preview", and the seed would land in the wrong database
+# while everything still looked like preview. The parse is shared with
+# the deploy-config generator (scripts/build-preview-deploy-config.mjs,
+# parsePreviewToml) so both scripts enforce the same rule.
 #
 # In --remote mode it additionally validates the ACTIVE binding: it
 # resolves the UUID Cloudflare actually holds for the database named
@@ -44,19 +50,26 @@ if [[ $# -ne 1 || ( "${1:-}" != "--local" && "${1:-}" != "--remote" ) ]]; then
 fi
 MODE="$1"
 
-if ! grep -q "database_name = \"$PREVIEW_DB_NAME\"" "$CONFIG"; then
-  echo "REFUSING: $CONFIG does not bind database_name \"$PREVIEW_DB_NAME\"." >&2
+# Structural validation of the config's DB binding: parse the preview
+# toml with the generator's parser and validate the actual
+# [[d1_databases]] entry with binding "DB". parsePreviewToml prints its
+# REFUSING reason to stderr and this exits before anything runs; on
+# success CONFIG_DB_ID is the binding's own database_id.
+if ! CONFIG_DB_ID="$(node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  import { pathToFileURL } from "node:url";
+  const mod = await import(pathToFileURL("scripts/build-preview-deploy-config.mjs").href);
+  try {
+    const { dbId } = mod.parsePreviewToml(readFileSync("wrangler.preview.toml", "utf8"));
+    process.stdout.write(dbId);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  }
+')"; then
+  echo "REFUSING: $CONFIG failed DB-binding validation (see above); not seeding." >&2
   exit 1
 fi
-if grep -q 'database_name = "gearswipe"' "$CONFIG"; then
-  echo "REFUSING: $CONFIG appears to bind the production database." >&2
-  exit 1
-fi
-if ! grep -q "database_id = \"$PREVIEW_DB_ID\"" "$CONFIG"; then
-  echo "REFUSING: $CONFIG database_id is not the canonical preview database ($PREVIEW_DB_ID)." >&2
-  exit 1
-fi
-CONFIG_DB_ID="$(grep -o 'database_id = "[^"]*"' "$CONFIG" | head -n 1 | sed 's/^database_id = "//; s/"$//')"
 
 if [[ "$MODE" == "--remote" ]]; then
   # Resolve the UUID of the database Cloudflare knows by the preview

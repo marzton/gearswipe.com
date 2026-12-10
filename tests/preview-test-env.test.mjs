@@ -8,9 +8,11 @@ import { fileURLToPath } from "node:url";
 import {
   PREVIEW_DB_ID,
   PRODUCTION_DB_ID,
+  REQUIRED_COMPATIBILITY_FLAGS,
   buildPreviewDeployConfig,
   parsePreviewToml,
   resolveActivePreviewDatabaseId,
+  validateBuiltDbBinding,
 } from "../scripts/build-preview-deploy-config.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,10 +43,67 @@ test("parsePreviewToml accepts the repo's preview config", () => {
   });
 });
 
+const previewTomlWith = (dbId, dbName = "gearswipe-preview") =>
+  [
+    'name = "gearswipe-preview"',
+    "",
+    "[[d1_databases]]",
+    'binding = "DB"',
+    `database_name = "${dbName}"`,
+    `database_id = "${dbId}"`,
+    "",
+  ].join("\n");
+
 test("parsePreviewToml refuses the production id and any non-canonical id", () => {
-  const base = 'database_name = "gearswipe-preview"\ndatabase_id = "%s"\n';
-  assert.throws(() => parsePreviewToml(base.replace("%s", PRODUCTION_DB_ID)), /production database id/);
-  assert.throws(() => parsePreviewToml(base.replace("%s", OTHER_DB_ID)), /not the canonical preview database/);
+  assert.throws(() => parsePreviewToml(previewTomlWith(PRODUCTION_DB_ID)), /production database id/);
+  assert.throws(() => parsePreviewToml(previewTomlWith(OTHER_DB_ID)), /not the canonical preview database/);
+});
+
+test("parsePreviewToml refuses when the DB binding points at the production database", () => {
+  assert.throws(
+    () => parsePreviewToml(previewTomlWith(PRODUCTION_DB_ID, "gearswipe")),
+    /REFUSING/,
+  );
+});
+
+test("parsePreviewToml is not satisfied by the canonical UUID appearing only in a comment", () => {
+  // The old text scan would have found the canonical id in this comment
+  // and passed. The structural parse discards comments, so the DB
+  // binding's own (non-canonical) id is what gets judged.
+  const toml = [
+    `# preview database: ${CANONICAL}`,
+    'name = "gearswipe-preview"',
+    "",
+    "[[d1_databases]]",
+    'binding = "DB"',
+    'database_name = "gearswipe-preview"',
+    `database_id = "${OTHER_DB_ID}"`,
+    "",
+  ].join("\n");
+  assert.throws(() => parsePreviewToml(toml), /not the canonical preview database/);
+});
+
+test("parsePreviewToml is not satisfied by a second, non-DB binding carrying the canonical UUID", () => {
+  const toml = [
+    'name = "gearswipe-preview"',
+    "",
+    "[[d1_databases]]",
+    'binding = "DB"',
+    'database_name = "gearswipe-preview"',
+    `database_id = "${OTHER_DB_ID}"`,
+    "",
+    "[[d1_databases]]",
+    'binding = "OTHER"',
+    'database_name = "gearswipe-preview"',
+    `database_id = "${CANONICAL}"`,
+    "",
+  ].join("\n");
+  assert.throws(() => parsePreviewToml(toml), /not the canonical preview database/);
+});
+
+test("parsePreviewToml refuses when there is no DB binding at all", () => {
+  const toml = ['name = "gearswipe-preview"', ""].join("\n");
+  assert.throws(() => parsePreviewToml(toml), /no \[\[d1_databases\]\] entry with binding "DB"/);
 });
 
 // ---------- resolveActivePreviewDatabaseId ----------
@@ -92,17 +151,73 @@ test("buildPreviewDeployConfig rewrites identity and binding but preserves compa
   assert.equal(preview.main, builtFixture.main);
 });
 
-test("buildPreviewDeployConfig preserves a built config with no compatibility flags", () => {
+test("buildPreviewDeployConfig refuses a built config missing nodejs_compat", () => {
+  const built = { ...builtFixture, compatibility_flags: ["enable_nodejs_process_v2"] };
+  assert.throws(
+    () =>
+      buildPreviewDeployConfig({
+        built,
+        dbName: "gearswipe-preview",
+        dbId: CANONICAL,
+        activeDbId: CANONICAL,
+      }),
+    /missing the required compatibility flag "nodejs_compat"/,
+  );
+});
+
+test("buildPreviewDeployConfig refuses a built config missing enable_nodejs_process_v2", () => {
+  const built = { ...builtFixture, compatibility_flags: ["nodejs_compat"] };
+  assert.throws(
+    () =>
+      buildPreviewDeployConfig({
+        built,
+        dbName: "gearswipe-preview",
+        dbId: CANONICAL,
+        activeDbId: CANONICAL,
+      }),
+    /missing the required compatibility flag "enable_nodejs_process_v2"/,
+  );
+});
+
+test("buildPreviewDeployConfig refuses a built config with no compatibility flags at all", () => {
+  // The old equality-only check accepted this: emitted == built, both
+  // flagless. Presence of the required set is now a precondition.
   const built = { ...builtFixture };
   delete built.compatibility_flags;
-  const preview = buildPreviewDeployConfig({
-    built,
-    dbName: "gearswipe-preview",
-    dbId: CANONICAL,
-    activeDbId: CANONICAL,
-  });
-  assert.equal(preview.compatibility_flags, undefined);
-  assert.equal(preview.compatibility_date, built.compatibility_date);
+  assert.throws(
+    () =>
+      buildPreviewDeployConfig({
+        built,
+        dbName: "gearswipe-preview",
+        dbId: CANONICAL,
+        activeDbId: CANONICAL,
+      }),
+    /missing the required compatibility flag "nodejs_compat"/,
+  );
+  assert.deepEqual(REQUIRED_COMPATIBILITY_FLAGS, [
+    "nodejs_compat",
+    "enable_nodejs_process_v2",
+  ]);
+});
+
+test("buildPreviewDeployConfig refuses when the built config's DB binding is not the production database", () => {
+  const built = {
+    ...builtFixture,
+    d1_databases: [
+      { binding: "DB", database_name: "gearswipe-preview", database_id: CANONICAL },
+    ],
+  };
+  assert.throws(
+    () =>
+      buildPreviewDeployConfig({
+        built,
+        dbName: "gearswipe-preview",
+        dbId: CANONICAL,
+        activeDbId: CANONICAL,
+      }),
+    /built config's DB binding/,
+  );
+  assert.throws(() => validateBuiltDbBinding({ d1_databases: [] }), /no d1_databases entry/);
 });
 
 test("buildPreviewDeployConfig refuses when the active database is not the canonical preview database", () => {
