@@ -1,4 +1,4 @@
-import { findStoreProduct } from "./store-catalog";
+import { findStoreProduct } from "./store-catalog.ts";
 
 export const CART_STORAGE_KEY = "gearswipe-cart-v1";
 
@@ -57,6 +57,12 @@ export function writeCart(entries: CartEntry[]) {
 }
 
 export function addToCart(productId: string, quantity = 1) {
+  // External-purchase products are never carted: they are bought at the
+  // external listing (or not yet available), never through GearSwipe
+  // checkout or the checkout-request flow.
+  const product = findStoreProduct(productId);
+  if (product?.actionType === "external") return;
+
   const current = readCart();
   const nextQuantity = normalizeQuantity(quantity);
   const existing = current.find((item) => item.productId === productId);
@@ -97,6 +103,9 @@ export function summarizeCart(entries: CartEntry[]): CartSummary {
     .map((entry) => {
       const product = findStoreProduct(entry.productId);
       if (!product) return null;
+      // External-purchase products never appear as cart lines, even if a
+      // stale or hand-edited cart entry names one.
+      if (product.actionType === "external") return null;
 
       const quantity = normalizeQuantity(entry.quantity);
       const lineTotalCents =
