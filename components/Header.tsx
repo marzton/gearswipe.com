@@ -10,7 +10,7 @@ export function Header() {
           GEARSWIPE
         </Link>
         <nav className="gs-site-nav" aria-label="Primary navigation">
-          <Link href="/store">Store</Link>
+          <Link href="/shop">Shop</Link>
           <Link href="/compare">Compare</Link>
           <Link href="/field-tests">Field Tests</Link>
         </nav>

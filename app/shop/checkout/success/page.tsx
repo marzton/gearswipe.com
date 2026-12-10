@@ -132,10 +132,10 @@ export default function CheckoutSuccessPage() {
       </section>
 
       <Link
-        href="/store"
+        href="/shop"
         className="mt-6 inline-block border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
       >
-        Back to the store
+        Back to the shop
       </Link>
     </main>
   );
