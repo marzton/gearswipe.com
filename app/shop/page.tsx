@@ -1,10 +1,45 @@
-"use client";
-
 import Link from "next/link";
+import { headers } from "next/headers";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
 import { storeProducts } from "../../lib/store-catalog";
+import { fetchMedusaProducts, medusaPilotConfig } from "../../lib/medusa-catalog";
 
-export default function ShopPage() {
+export const dynamic = "force-dynamic";
+
+export default async function ShopPage({ searchParams }: {
+  searchParams: Promise<{ page?: string | string[] }>;
+}) {
+  try {
+    const config = medusaPilotConfig((await headers()).get("host") ?? "");
+    if (config) {
+      const rawPage = (await searchParams).page;
+      const page = typeof rawPage === "string" && /^\d{1,5}$/.test(rawPage)
+        ? Math.min(10000, Math.max(1, Number(rawPage))) : 1;
+      const catalog = await fetchMedusaProducts(config, { page });
+      return (
+        <main className="mx-auto max-w-6xl p-6">
+          <Link href="/">GearSwipe</Link>
+          <h1 className="mt-4 text-3xl font-semibold">GearSwipe catalog preview</h1>
+          <p>Browse-only staging catalog. Ordering is disabled.</p>
+          {catalog.products.length === 0 && <p className="mt-6">No products published to this channel.</p>}
+          <ul className="mt-6 grid gap-4 md:grid-cols-3">
+            {catalog.products.map((product) => (
+              <li key={product.handle} className="border p-4">
+                <Link className="font-semibold underline" href={`/products/${product.handle}`}>{product.title}</Link>
+                {product.description && <p className="mt-2 line-clamp-3">{product.description}</p>}
+              </li>
+            ))}
+          </ul>
+          <nav aria-label="Catalog pages" className="mt-6 flex gap-4">
+            {page > 1 && <Link href={`/shop?page=${page - 1}`}>Previous</Link>}
+            {catalog.more && <Link href={`/shop?page=${page + 1}`}>Next</Link>}
+          </nav>
+        </main>
+      );
+    }
+  } catch {
+    return <main className="p-6"><h1>Catalog temporarily unavailable</h1><p>Please try again later.</p></main>;
+  }
   return (
     <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
       <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">

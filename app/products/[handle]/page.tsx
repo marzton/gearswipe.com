@@ -1,0 +1,42 @@
+import Link from "next/link";
+import { headers } from "next/headers";
+import { notFound } from "next/navigation";
+import { fetchMedusaProducts, medusaPilotConfig, type CatalogProduct } from "../../../lib/medusa-catalog";
+
+export const dynamic = "force-dynamic";
+// This route is for the browse-only pilot, not production search.
+export const metadata = { robots: { index: false, follow: false } };
+
+export default async function ProductPage({ params }: { params: Promise<{ handle: string }> }) {
+  const { handle } = await params;
+  let config: ReturnType<typeof medusaPilotConfig>;
+  try {
+    config = medusaPilotConfig((await headers()).get("host") ?? "");
+  } catch {
+    return <main className="p-6"><h1>Catalog temporarily unavailable</h1><Link href="/shop">Back to shop</Link></main>;
+  }
+  if (!config) notFound();
+  let product: CatalogProduct | undefined;
+  try {
+    [product] = (await fetchMedusaProducts(config, { handle })).products;
+  } catch {
+    return <main className="p-6"><h1>Catalog temporarily unavailable</h1><Link href="/shop">Back to shop</Link></main>;
+  }
+  if (!product) notFound();
+  return (
+    <main className="mx-auto max-w-4xl p-6">
+      <Link className="underline" href="/shop">Back to shop</Link>
+      <h1 className="mt-6 text-3xl font-semibold">{product.title}</h1>
+      {product.description && <p className="mt-4 whitespace-pre-line">{product.description}</p>}
+      {product.variants.length > 0 && (
+        <section className="mt-6">
+          <h2 className="font-medium">Variants</h2>
+          <ul className="list-inside list-disc">
+            {product.variants.map((variant, i) => <li key={i}>{variant}</li>)}
+          </ul>
+        </section>
+      )}
+      <p className="mt-6">Catalog preview only. Ordering is disabled.</p>
+    </main>
+  );
+}
