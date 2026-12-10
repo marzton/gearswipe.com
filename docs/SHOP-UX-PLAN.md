@@ -35,8 +35,9 @@ payment gate, prices, or fulfillment logic.
    it cannot resolve to the hard-coded catalog. A buy control that cannot
    complete a purchase never ships.
 3. **Honest states, always:** real stock, real prices (MAP floor respected),
-   sold-out means sold out, "reserved for 10 minutes" during checkout. No
-   fake scarcity, no countdown theater.
+   sold-out means sold out, and a key reserved the moment checkout starts
+   (the checkout session stays payable for 30 minutes — the code's actual
+   TTLs, not a rounded-down promise). No fake scarcity, no countdown theater.
 4. **Mobile-first, one thumb:** primary actions in the lower half of the
    screen, 44px+ targets, sticky buy bar on the product page.
 5. **Editorial is the trust engine:** field tests and reviews sit *inside*
@@ -51,6 +52,21 @@ payment gate, prices, or fulfillment logic.
 - **`/shop` becomes the one canonical storefront.** `/store` 301-redirects to
   `/shop`; `/store/checkout/success` moves to `/shop/checkout/success` with a
   redirect from the old path (existing order links must keep working).
+- **The contact and newsletter flows move with the page — they are not
+  casualties of the redirect.** `/store` currently hosts the site's contact
+  form and newsletter subscribe form (the `MailForms` block in
+  `app/store/page.tsx`). In the new IA both forms live on `/shop`: the
+  contact form in a Contact section reached from the footer and the About
+  page, the subscribe form in the `/shop` footer. Their behavior is
+  **unchanged**: the contact form still posts to `/api/contact`; the
+  subscribe form still posts to `/api/subscribe` with its Turnstile field,
+  server-side Turnstile verification, and the gs-api double opt-in flow
+  behind it. (A second subscribe instance already exists in the landing-page
+  footer, `components/field-test-signup.tsx`, posting to the same endpoint;
+  consolidation must not break that shared endpoint either.) The redirect
+  ships only after both forms exist and work at the destination — a
+  redirect that strands a working form is a failed consolidation, not a
+  cleanup.
 - Routes:
   - `/shop` — storefront home: featured object, category lanes, field-test strip
   - `/shop/[slug]` — the object page (one per product, generated from Medusa;
@@ -67,6 +83,8 @@ payment gate, prices, or fulfillment logic.
   - `/cart` — review, quantity, remove; no account wall
   - `/shop/checkout/success` — delivery page (key display for digital goods;
     shipping confirmation for physical)
+  - Contact + subscribe forms — on `/shop` per the consolidation rule above
+    (endpoints `/api/contact` and `/api/subscribe`, unchanged)
   - Quote flow stays a form, not a product type, for configured builds
 - **Navigation:** Shop / Field Tests / About in the header; cart icon with a
   live count; no mega-menus, no dashboard chrome (per `AGENTS.md`).
@@ -80,8 +98,10 @@ payment gate, prices, or fulfillment logic.
   Field-Tested): horizontal scroll on mobile, each lane leading with its
   best-evidenced product.
 - **Trust strip:** three short lines — what GearSwipe is (field-tested gear,
-  Gold Shore is the seller), how digital delivery works, how dropship
-  shipping works. Plain language, no badges-for-badges.
+  Gold Shore is the seller), how digital delivery works, and — once physical
+  listings exist — how shipping works. Copy describes only what exists
+  today; no shipping promises before a physical fulfillment flow does.
+  Plain language, no badges-for-badges.
 - **Field-test strip:** latest test cards link *to the object pages*, where
   the evidence lives next to the Buy button.
 
@@ -99,10 +119,13 @@ payment gate, prices, or fulfillment logic.
 - **Delivery block, explicit per type:** digital = "your key is shown on the
   order success page as soon as payment clears; usually under a minute"
   (success-page delivery is the only delivery that exists — there is **no**
-  fulfillment email in the current code, and copy must never promise one);
-  physical = "ships from our supplier in plain packaging; tracking by
-  email" (blind dropship stated as plain packaging, never as a fake
-  warehouse).
+  fulfillment email in the current code, and copy must never promise one;
+  the only email a buyer gets today is Stripe's own receipt). Physical
+  products are **not sold today** — no physical fulfillment or tracking
+  flow exists in the code — so no object page carries physical delivery
+  copy yet. When the dropship flow is built, its delivery block (plain
+  packaging stated plainly, never a fake warehouse) is written against that
+  flow's actual notifications, not promised in advance here.
 - **Availability honesty:** in stock / low stock (real count threshold) /
   sold out. A restock notify-me capture ships **only** once a product-aware,
   consented restock subscription exists — the current newsletter signup
@@ -135,8 +158,8 @@ payment gate, prices, or fulfillment logic.
 
 | State | Treatment |
 |---|---|
-| Sold out (pool empty / stock 0) | Buy disabled, restock capture shown; never a dead button |
-| Key reserved during checkout | "Reserved while you check out (≈10 min)" on the success-return path |
+| Sold out (pool empty / stock 0) | Buy controls absent with a plain sold-out label — never a dead button, and **no notify form** until the product-aware restock subscription exists (§4.2). The same fact holds at checkout: an empty pool fails as `sold_out` when checkout is created, **before any Stripe session exists**, so a buyer is never sent to Stripe for a product that cannot be delivered |
+| Key reserved during checkout | "Reserved while you check out" — creating checkout reserves a key atomically, and the session stays payable for 30 minutes (the code's TTLs); an unpaid or expired session releases the reservation |
 | Payment unpaid/async pending | Processing state; nothing delivered; copy says exactly that |
 | Medusa unreachable | The catalog renders its designed "Catalog temporarily unavailable" state (the adapter's actual behavior: `cache: no-store`, no snapshot). No last-rendered fallback is promised — a stale-snapshot design, with freshness and price/stock safety rules, is future work requiring its own design |
 | Draft/unpublished product | 404 (adapter behavior — keep) |
@@ -159,8 +182,14 @@ payment gate, prices, or fulfillment logic.
 ## 7. Build phases (each independently shippable, each verified live)
 
 - **Phase 0 — Consolidation:** `/store` → `/shop` redirects, success-page
-  move with redirect, design tokens extracted. *Acceptance:* old URLs
-  redirect correctly on the live domain; no visual regression on `/shop`.
+  move with redirect, contact + subscribe forms live on `/shop` (§3),
+  design tokens extracted. *Acceptance:* old URLs redirect correctly on
+  the live domain; no visual regression on `/shop`; **and both preserved
+  flows are proven working on the live domain after the move** — a test
+  contact submission through the `/shop` form reaches the support route
+  via `/api/contact`, and a test subscribe through the `/shop` form passes
+  Turnstile and enters the same double opt-in flow via `/api/subscribe`,
+  exactly as both behaved on `/store`.
 - **Phase 1 — Medusa object pages (non-purchasable):** `/shop/[slug]`
   generated from the Medusa catalog in the "Catalog preview — not yet for
   sale" state; `/products/[handle]` redirects to it; home lanes fed by
@@ -179,7 +208,27 @@ payment gate, prices, or fulfillment logic.
   product-aware restock subscription (§4.2) has been built. *Acceptance:*
   one real field test published and rendering on its object page.
 
-## 8. Out of scope (explicitly)
+## 8. Ownership — orders and webhooks (read before any cutover work)
+
+Until the §3 cutover gates are met, ownership is fixed and is **not**
+changed by any phase in this plan:
+
+- **GearSwipe's Stripe lane owns commerce execution:** orders
+  (`gearswipe_orders`), the Stripe webhook endpoint
+  (`/api/stripe/webhook`), fulfillment, and the license pool. Every order
+  placed through this plan's pages is a GearSwipe order, fulfilled by the
+  GearSwipe code path.
+- **Medusa owns catalog content only:** product data and drafts. Medusa
+  never receives order webhooks, never fulfills an order, and never
+  touches the license pool. Its pages are non-purchasable (§3) precisely
+  because no order path runs through it.
+- **No phase in this plan silently moves order or webhook ownership.**
+  Transferring either to Medusa is a separate decision requiring Robert's
+  explicit approval, the Medusa↔GearSwipe ID mapping (cutover gate 1),
+  and the sandbox test order with a refund (cutover gate 3) — scoped as
+  its own plan, with its own acceptance, before any code changes hands.
+
+## 9. Out of scope (explicitly)
 
 Accounts/logins, wishlists, reviews/ratings by customers, discount codes,
 any second payment processor, native apps, and changes to the payment gate
