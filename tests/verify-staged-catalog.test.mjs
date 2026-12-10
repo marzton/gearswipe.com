@@ -149,6 +149,43 @@ test("a heading that merely contains the title as a substring does not satisfy t
   );
 });
 
+test("fails when the shop link is an off-origin absolute URL with the right path and text", async () => {
+  await assert.rejects(
+    verifyStagedCatalog(input, async (url) => {
+      if (url.pathname === "/shop") {
+        return html('<a href="https://some-other-host.example/products/fixture-one">Updated sample</a>');
+      }
+      if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
+      return html("Not found", 404);
+    }),
+    /missing or stale/,
+  );
+});
+
+test("fails when the shop link is a protocol-relative off-origin URL", async () => {
+  await assert.rejects(
+    verifyStagedCatalog(input, async (url) => {
+      if (url.pathname === "/shop") {
+        return html('<a href="//some-other-host.example/products/fixture-one">Updated sample</a>');
+      }
+      if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
+      return html("Not found", 404);
+    }),
+    /missing or stale/,
+  );
+});
+
+test("passes when the shop link is a same-origin absolute URL", async () => {
+  const result = await verifyStagedCatalog(input, async (url) => {
+    if (url.pathname === "/shop") {
+      return html('<a href="https://catalog-preview.example/products/fixture-one">Updated sample</a>');
+    }
+    if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
+    return html("Not found", 404);
+  });
+  assert.deepEqual(result, { shop: 200, published: 200, draft: 404, expectedTitle: true });
+});
+
 test("a shop link whose text merely contains the title does not satisfy the title check", async () => {
   const shorter = { url: input.url, published: "fixture-one", draft: "fixture-two", title: "Sample" };
   await assert.rejects(

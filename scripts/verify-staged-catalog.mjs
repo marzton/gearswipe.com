@@ -7,7 +7,9 @@ const handlePattern = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
  * Presence checks run on rendered content only, never on raw HTML
  * substrings, and comparisons are exact: script/style blocks and site
  * chrome (nav, footer) are stripped first, then the shop anchor linking to
- * the published product must carry text exactly equal to the expected
+ * the published product must resolve to the preview's own origin with the
+ * exact product path (an off-origin href with the right path does not
+ * count) and carry text exactly equal to the expected
  * title, and a heading on the product page must equal it exactly
  * (whitespace-normalized). A title that appears only in JSON-LD, a script
  * block, or page chrome does not count as the fixture being rendered, and
@@ -50,13 +52,13 @@ const renderedElements = (html) => {
   return { headings, anchors };
 };
 
-/** An anchor's href pathname resolved against the page origin, or null. */
-const anchorPath = (attrs, origin) => {
+/** An anchor's href resolved against the page URL, or null. */
+const anchorUrl = (attrs, base) => {
   const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
   if (!hrefMatch) return null;
   const href = decodeEntities(hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? "");
   try {
-    return new URL(href, origin).pathname;
+    return new URL(href, base);
   } catch {
     // An unresolvable href is not a rendered product link.
     return null;
@@ -144,13 +146,18 @@ export async function verifyStagedCatalog({ url, published, draft, title, oldTit
   const shopHtml = stripNonRendered(rawShopHtml);
   const productHtml = stripNonRendered(rawProductHtml);
   const shopAnchors = renderedElements(shopHtml).anchors
-    .map((anchor) => ({ path: anchorPath(anchor.attrs, origin), text: anchor.text }));
+    .map((anchor) => ({ url: anchorUrl(anchor.attrs, origin), text: anchor.text }));
   const productHeadings = renderedElements(productHtml).headings;
   const expectedTitle = normalizeLabel(title);
-  const publishedLink = shopAnchors.find((anchor) => anchor.path === "/products/" + published);
+  // A product link must land on this preview: same origin, exact path.
+  // An off-origin href — absolute or protocol-relative — with the right
+  // path is a link to some other site, not to this preview's product.
+  const isProductLink = (anchor, handle) => anchor.url !== null &&
+    anchor.url.origin === origin.origin && anchor.url.pathname === "/products/" + handle;
+  const publishedLink = shopAnchors.find((anchor) => isProductLink(anchor, published));
   const titleOnShopLink = publishedLink !== undefined && publishedLink.text === expectedTitle;
   const titleOnProduct = productHeadings.some((text) => text === expectedTitle);
-  const draftIsPublic = shopAnchors.some((anchor) => anchor.path === "/products/" + draft);
+  const draftIsPublic = shopAnchors.some((anchor) => isProductLink(anchor, draft));
   if (!titleOnShopLink || !titleOnProduct || draftIsPublic) {
     throw new Error("Published fixture is missing or stale, or the draft link is public.");
   }
