@@ -15,9 +15,42 @@ function preview(url) {
   return origin;
 }
 
+const normalizeOrigin = (value) => {
+  const parsed = new URL(value);
+  parsed.hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  return parsed.origin;
+};
+
+/**
+ * Cloudflare Access service-token credentials are only ever sent to an
+ * explicitly approved staging origin. The approved list comes from the
+ * operator (STAGED_CATALOG_ALLOWED_ORIGINS in the CLI); if credentials are
+ * present and the target is not on it, refuse before any request is made.
+ * An unparseable allowlist entry approves nothing.
+ */
+function assertAccessCredentialsApproved(origin, headers, approvedOrigins) {
+  const sendsAccessCredentials = Object.keys(headers).some((key) =>
+    key.toLowerCase().startsWith("cf-access-"));
+  if (!sendsAccessCredentials) return;
+  const approved = new Set();
+  for (const entry of approvedOrigins) {
+    try {
+      approved.add(normalizeOrigin(entry));
+    } catch {
+      // An unparseable entry approves nothing.
+    }
+  }
+  if (!approved.has(normalizeOrigin(origin.href))) {
+    throw new Error(
+      "Refusing to send Cloudflare Access credentials: the target origin is not in the approved staging origins list (STAGED_CATALOG_ALLOWED_ORIGINS).",
+    );
+  }
+}
+
 /** Read only. Run twice around a known Medusa title edit with the same Worker version. */
-export async function verifyStagedCatalog({ url, published, draft, title, oldTitle, headers = {} }, fetcher = fetch) {
+export async function verifyStagedCatalog({ url, published, draft, title, oldTitle, headers = {}, approvedOrigins = [] }, fetcher = fetch) {
   const origin = preview(url);
+  assertAccessCredentialsApproved(origin, headers, approvedOrigins);
   if (![published, draft].every((value) => typeof value === "string" &&
       value.length <= 160 && handlePattern.test(value)) || published === draft ||
       typeof title !== "string" || !title.trim() || title.length > 250 ||
@@ -51,8 +84,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const secret = process.env.CF_ACCESS_CLIENT_SECRET;
   if (Boolean(id) !== Boolean(secret)) throw new Error("Configure both preview Access values or neither.");
   const headers = id ? { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } : {};
+  const approvedOrigins = (process.env.STAGED_CATALOG_ALLOWED_ORIGINS ?? "")
+    .split(",").map((entry) => entry.trim()).filter(Boolean);
   try {
-    console.log(JSON.stringify(await verifyStagedCatalog({ url, published, draft, title, oldTitle, headers })));
+    console.log(JSON.stringify(await verifyStagedCatalog({ url, published, draft, title, oldTitle, headers, approvedOrigins })));
   } catch (error) {
     console.error("Staging verification failed:", error instanceof Error ? error.message : "Unknown error");
     process.exitCode = 1;

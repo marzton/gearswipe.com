@@ -25,6 +25,35 @@ test("rejects production and insecure origins before any network request", async
   }
 });
 
+test("refuses to send Access credentials to an origin that is not approved", async () => {
+  const headers = { "CF-Access-Client-Id": "test-id", "CF-Access-Client-Secret": "test-secret" };
+  let calls = 0;
+  await assert.rejects(
+    verifyStagedCatalog({ ...input, headers }, async () => { calls += 1; return html("x"); }),
+    /Refusing to send Cloudflare Access credentials/,
+  );
+  await assert.rejects(
+    verifyStagedCatalog({ ...input, headers, approvedOrigins: ["https://other-preview.example"] },
+      async () => { calls += 1; return html("x"); }),
+    /Refusing to send Cloudflare Access credentials/,
+  );
+  assert.equal(calls, 0);
+});
+
+test("sends Access credentials to an explicitly approved staging origin", async () => {
+  const headers = { "CF-Access-Client-Id": "test-id", "CF-Access-Client-Secret": "test-secret" };
+  const result = await verifyStagedCatalog(
+    { ...input, headers, approvedOrigins: ["https://catalog-preview.example"] },
+    async (url, options) => {
+      assert.equal(options.headers["CF-Access-Client-Id"], "test-id");
+      if (url.pathname === "/shop") return html('<a href="/products/fixture-one">Updated sample</a>');
+      if (url.pathname === "/products/fixture-one") return html("<h1>Updated sample</h1>");
+      return html("Not found", 404);
+    },
+  );
+  assert.equal(result.published, 200);
+});
+
 test("rejects a visible draft and a stale product title", async () => {
   const fake = (visibleDraft) => async (url) =>
     url.pathname === "/shop" ? html('<a href="/products/fixture-one">Updated sample</a>') :

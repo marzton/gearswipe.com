@@ -137,10 +137,14 @@ queued, sent, delivered/failed, and unknown; a provider send ID is not delivery.
 3. Check catalog fixture before and after an approved edit with the same Worker
    version. From the repository root:
    `node scripts/verify-staged-catalog.mjs https://PREVIEW-HOST published-handle draft-handle "Unique revised fixture title" "Unique prior fixture title"`
-   For Access, use a preview-only service token via process environment. This
-   command makes GETs only, rejects the production hosts and redirects, checks
-   the shop link and current title, and requires a draft 404. Record evidence
-   before and after; an unchanged Worker version must be checked separately.
+   For Access, use a preview-only service token via process environment. The
+   verifier refuses to send Access credentials unless the target origin is
+   listed in `STAGED_CATALOG_ALLOWED_ORIGINS` (comma-separated exact origins,
+   set by the operator) — a typo'd or unapproved host never receives them.
+   This command makes GETs only, rejects the production hosts and redirects,
+   checks the shop link and current title, and requires a draft 404. Record
+   evidence before and after; an unchanged Worker version must be checked
+   separately.
 4. Run the Stripe preview runbook separately. Test signature rejection, paid
    fulfillment, duplicate delivery, expiry, refund, and operator visibility
    before discussing cutover. Don't award paid-order points for a dry run,
