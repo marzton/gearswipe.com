@@ -12,7 +12,8 @@ Medusa is a downstream target, never the source of truth.
 
 Companion docs: `docs/ESTORE-BUILD-GUIDE.md` (commerce rules — MAP floor, no
 live quantities before supply is confirmed), `docs/SHOP-UX-PLAN.md`
-(storefront), `docs/COMMERCE-INTEGRATION-SPEC.md` (integration contracts).
+(storefront, on main), `docs/COMMERCE-INTEGRATION-SPEC.md` (integration
+contracts — lands on main with PR #257; until then it lives on that branch).
 
 ---
 
@@ -53,7 +54,7 @@ One `inventory_records` row per source product, keyed by `gs_id`, unique on
 | Field group | Fields |
 |---|---|
 | Identity | `gs_id`, `source_provider` (e.g. `petra`, `dh`, `ingram`, `url-intake`), `source_id` (supplier SKU), `upc` (nullable; primary dedupe key when present) |
-| Source evidence (explicit, required) | `source_title`, `source_description`, `source_url`, `source_evidence_ref` (where the raw evidence is retained — feed file + row number, export file + line, or the stored payload blob key), `source_payload_hash` (hash of the raw source row/payload as received), `retrieved_at`, `normalization_version`, `confidence`. A record with no `source_evidence_ref` cannot leave `imported` — every commercial on the record must trace to retained evidence, not to a memory of it |
+| Source evidence (explicit, required) | `source_title`, `source_description`, `source_url`, `source_evidence_ref` (where the raw evidence is retained — feed file + row number, export file + line, or the stored payload blob key), `source_payload_hash` (hash of the raw source row/payload as received), `source_license_attribution` (the source's license/attribution requirements for its data and images, per the repo's canonical-data principle — e.g. feed terms, "dealer use only," image rights; a record with restrictive terms carries them into every downstream use), `retrieved_at`, `normalization_version`, `confidence`. A record with no `source_evidence_ref` cannot leave `imported` — every commercial on the record must trace to retained evidence, not to a memory of it |
 | Commercials | `dealer_cost_cents`, `msrp_cents`, `map_cents` (nullable), `currency` |
 | Availability | `qty_on_hand`, `po_eta_date` (nullable), `availability_checked_at` |
 | Operator fields | `dropship_eligible` (`unknown` / `confirmed` / `no` — per-item, set by the operator from supplier confirmation; **no feed carries this**), `eligibility_note`, `eligibility_confirmed_at` |
@@ -67,7 +68,13 @@ links to it from the operator UI; it does not duplicate it.
 ## 4. Lifecycle (the review queue)
 
 `imported → needs_review → approved → pushed_draft → listed`, with
-`rejected` and `stale` as side states.
+`rejected` as a side state. **Staleness is not a lifecycle state** — it is a
+separate, derived dimension that can apply to a record in any state: a
+record is stale for purchasing decisions when its `availability_checked_at`
+is older than the freshness window (§6). Staleness never changes the
+lifecycle state by itself, and a re-pull that refreshes availability clears
+it automatically; a record can be both `approved` and stale at once, and
+the two facts are displayed independently.
 
 - **imported:** adapter output, unexamined. Invisible everywhere else.
 - **needs_review:** passed mechanical checks (parse, dedupe, price sanity);
@@ -81,8 +88,9 @@ links to it from the operator UI; it does not duplicate it.
   storefront path. The manager records it; it does not perform it.
 - **rejected:** operator declined (reason kept). Re-imports of the same
   source row do not resurrect it without an explicit un-reject.
-- **stale:** a re-pull shows the source row gone, or availability older
-  than the freshness window (§6). Listed products that go stale raise an
+- A source row that **disappears** from a re-pull is flagged on the record
+  (`source_missing_since`) for operator review — never an automatic state
+  change. Listed products whose records go stale or missing raise an
   operator alert; they are never auto-delisted by the importer.
 
 Mechanical checks at import: required fields present; `dealer_cost > 0`;
@@ -115,8 +123,13 @@ across providers flagged for operator merge decision.
 - Diff per record: cost delta, MAP delta, stock delta, row disappeared.
   Changes land as a **review proposal** on the record — approved records
   keep their approved values until the operator accepts the change.
-- Freshness window: availability older than 7 days marks the record
-  `stale` for purchasing decisions (display-only data may persist).
+- Freshness window: availability older than 7 days makes the record stale
+  for purchasing decisions (the derived dimension in §4; display-only data
+  may persist). A re-pull refreshes `retrieved_at` /
+  `availability_checked_at` and recomputes staleness — that metadata
+  refresh is the one change an otherwise-identical re-import is allowed to
+  make, and it never touches lifecycle state, commercials, or GearSwipe
+  fields (see the Phase 0 idempotence test).
 
 ## 7. Push to Medusa
 
@@ -154,8 +167,11 @@ this spec is approval of Phase 0's scope only.
      (2,167 rows in; dedupe and flag counts match the existing feed
      analysis).
   2. **Identical re-import test:** importing the same file a second time
-     changes nothing — zero records modified, zero state changes, and the
-     run record reports zero diffs.
+     changes no record's lifecycle state, commercials, or GearSwipe
+     fields, and the run record reports zero content diffs. (Retrieval
+     metadata — `retrieved_at`, `availability_checked_at` — refreshes and
+     staleness is recomputed, per §6; that refresh is not a content
+     change.)
   3. **Changed-row re-import test:** with records pre-seeded in `approved`
      and `rejected` states, importing a feed in which those rows' source
      values changed must (a) record the changes as pending diff proposals,
