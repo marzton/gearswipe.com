@@ -116,8 +116,10 @@ payment gate, prices, or fulfillment logic.
 - **Evidence block:** the field test — what was tested, how, result — plus
   specs from the canonical object record (source + confidence preserved per
   the repo's data principle; supplier copy never pasted raw).
-- **Delivery block, explicit per type:** digital = "your key is shown on the
-  order success page as soon as payment clears; usually under a minute"
+- **Delivery block, explicit per type:** digital = "your key appears on the
+  order success page once your order is fulfilled — payment alone does not
+  release it; fulfillment verifies the payment first, then issues the key,
+  usually under a minute after checkout"
   (success-page delivery is the only delivery that exists — there is **no**
   fulfillment email in the current code, and copy must never promise one;
   the only email a buyer gets today is Stripe's own receipt). Physical
@@ -198,8 +200,11 @@ payment gate, prices, or fulfillment logic.
   buy control renders on any Medusa page).
 - **Phase 2 — Object-page selling kit (existing purchasable catalog):**
   sticky buy bar, evidence block, delivery block, availability states on
-  the Stripe-eligible products' pages. *Acceptance:* the sandbox payment
-  test (preview lane) passes end to end against the new page, including the
+  the Stripe-eligible products' pages. **Phase 2 is preview-only:** the kit
+  is built and proven on the preview/sandbox lane, and nothing in this
+  phase is deployed to or enabled in production without Robert's explicit
+  authorization. *Acceptance:* the sandbox payment test (preview lane)
+  passes end to end against the new page, including the
   unpaid-delivers-nothing case. Medusa pages gain buy controls **only**
   when the §3 cutover gates are met, per product — that flip is a cutover
   task, not a Phase 2 deliverable.
