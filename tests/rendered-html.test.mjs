@@ -4,7 +4,7 @@ import test from "node:test";
 
 const templateRoot = new URL("../", import.meta.url);
 const pagePath = new URL("../app/page.tsx", import.meta.url);
-const storePagePath = new URL("../app/store/page.tsx", import.meta.url);
+const mailFormsPath = new URL("../components/mail-forms.tsx", import.meta.url);
 
 async function render() {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
@@ -53,14 +53,17 @@ test("serves the GearSwipe landing page at /", async (t) => {
 });
 
 test("keeps the current site free of starter skeleton fixtures", async () => {
-  const [page, storePage] = await Promise.all([
+  const [page, mailForms] = await Promise.all([
     readFile(pagePath, "utf8"),
-    readFile(storePagePath, "utf8"),
+    readFile(mailFormsPath, "utf8"),
   ]);
 
   assert.match(page, /Quality survives the swipe\./i);
-  // The storefront home this route replaced still lives at /store, and is the
-  // only UI for the contact form the mail worker routes into.
-  assert.match(storePage, /A minimal tech store for products, builds, and trusted gear/i);
+  // The Phase 0 consolidation (docs/SHOP-UX-PLAN.md §3) retired the /store
+  // page; the contact and subscribe forms the mail worker routes into now
+  // live in the shared mail-forms component rendered on /shop.
+  assert.match(mailForms, /Talk to Gearswipe/i);
+  assert.match(mailForms, /\/api\/contact/);
+  assert.match(mailForms, /\/api\/subscribe/);
   await assert.rejects(access(new URL("../app/_sites-preview", templateRoot)));
 });
