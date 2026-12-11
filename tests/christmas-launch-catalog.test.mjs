@@ -22,13 +22,13 @@ import {
  * Expectations below are pinned to the Petra dealer feed pulled
  * 2026-12-10 10:20 ET and the Petra→Amazon match of the same day.
  * List prices are Robert-approved; where Amazon's street price sat below
- * Petra MAP, the list price is MAP (hard floor). The one approved
- * exception is the DMH-W3050NEX ($429.99 against a $530 feed MAP),
- * approved by Robert with the match data in hand and flagged in the PR.
+ * Petra MAP, the list price is MAP (hard floor) — no exceptions. The
+ * DMH-W3050NEX lists at its $530 feed MAP: an earlier $429.99 approval
+ * was superseded by Robert's Dec 10, 2026 MAP-floor decision.
  */
 const EXPECTED = {
   "pioneer-dmh-wt5000nex": { priceCents: 69999, mapCents: 0, sku: "PIODMHWT5000NEX", upc: "884938519021", asin: "B0F1PJXVWN" },
-  "pioneer-dmh-w3050nex": { priceCents: 42999, mapCents: 53000, sku: "PIODMHW3050NEX", upc: "884938514743", asin: "B0DFZL6MBJ" },
+  "pioneer-dmh-w3050nex": { priceCents: 53000, mapCents: 53000, sku: "PIODMHW3050NEX", upc: "884938514743", asin: "B0DFZL6MBJ" },
   "pioneer-ts-wx1210a": { priceCents: 37000, mapCents: 37000, sku: "PIOTSWX1210A", upc: "884938379823", asin: "B0794XV3VN" },
   "pioneer-dmh-wt6000nex": { priceCents: 110000, mapCents: 110000, sku: "PIODMHWT6000NEX", upc: "884938518895", asin: "B0DH5PR24Y" },
   "pioneer-dmh-wt8000nex": { priceCents: 130000, mapCents: 130000, sku: "PIODMHWT8000NE", upc: "884938538053", asin: null },
@@ -38,7 +38,6 @@ const EXPECTED = {
   "hiboost-15k-smart-link": { priceCents: 89999, mapCents: 89999, sku: "HBSF20G5SIOT", upc: "855671006796", asin: null },
 };
 const LAUNCH_IDS = Object.keys(EXPECTED);
-const APPROVED_MAP_EXCEPTION = "pioneer-dmh-w3050nex";
 
 test("the launch set is exactly the nine approved products, all in preview", () => {
   assert.deepEqual(
@@ -74,13 +73,9 @@ test("the launch set is exactly the nine approved products, all in preview", () 
   }
 });
 
-test("list prices respect the MAP floor, with one documented approved exception", () => {
+test("list prices respect the MAP floor", () => {
   for (const product of previewStoreProducts) {
     const { mapCents } = EXPECTED[product.id];
-    if (product.id === APPROVED_MAP_EXCEPTION) {
-      assert.equal(product.priceCents, 42999);
-      continue;
-    }
     assert.ok(
       product.priceCents >= mapCents,
       `${product.id} lists at ${product.priceCents}, below MAP ${mapCents}`,

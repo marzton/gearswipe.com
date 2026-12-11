@@ -134,10 +134,9 @@ export const storeProducts: StoreProduct[] = [
  *
  * Prices are Robert-approved list prices (Dec 10, 2026). Where the
  * Amazon street price sat below Petra MAP, the list price is MAP
- * (ESTORE-BUILD-GUIDE §3: MAP is a hard floor). One approved exception:
- * the DMH-W3050NEX lists at $429.99 although the feed MAP is $530 —
- * Robert approved that price with the match data in hand; flagged in
- * the launch PR for the record.
+ * (ESTORE-BUILD-GUIDE §3: MAP is a hard floor). The DMH-W3050NEX lists
+ * at $530, its feed MAP: an earlier $429.99 approval was superseded by
+ * Robert's Dec 10, 2026 decision to respect the MAP floor.
  *
  * Descriptions are GearSwipe copy written from feed evidence; specs are
  * the feed's factual values. Dealer cost is never stored here.
@@ -172,8 +171,8 @@ export const previewStoreProducts: StoreProduct[] = [
     id: "pioneer-dmh-w3050nex",
     name: "Pioneer DMH-W3050NEX 6.8″ Multimedia Receiver",
     category: "Car audio",
-    priceLabel: "$429.99",
-    priceCents: 42999,
+    priceLabel: "$530.00",
+    priceCents: 53000,
     description:
       "A 6.8-inch capacitive touchscreen receiver in an L-shaped 2-DIN chassis designed for easier installs. Wired or wireless Apple CarPlay and Android Auto, built-in HD Radio, a Wi-Fi hotspot, Bluetooth hands-free calling and streaming, and SiriusXM readiness cover the daily-drive bases.",
     actionLabel: "Buy on Amazon",
