@@ -115,6 +115,10 @@ export async function rejectRecord(
   if (!canTransition(record.state, "rejected")) {
     throw new Error(`Record ${gsId} cannot be rejected from state '${record.state}'.`);
   }
+  // The evidence guard covers EVERY exit from `imported`, rejection
+  // included: without it, a no-evidence record could leave `imported` here
+  // and later be un-rejected and approved, bypassing the invariant.
+  assertEvidenceRef(record, "rejected");
   await store.updateRecord(gsId, {
     state: "rejected",
     stateChangedAt: options.now,
@@ -184,6 +188,18 @@ export async function markPushedDraft(
   }
   if (!canTransition(record.state, "pushed_draft") && record.state !== "pushed_draft") {
     throw new Error(`Record ${gsId} cannot move to 'pushed_draft' from '${record.state}'.`);
+  }
+  // Idempotent retries carry the SAME draft id. A different id on an
+  // already-pushed record would silently orphan the existing Medusa draft
+  // and re-point the record at a new one — refuse the replacement.
+  if (
+    record.state === "pushed_draft" &&
+    record.medusaProductId !== null &&
+    record.medusaProductId !== options.medusaProductId
+  ) {
+    throw new Error(
+      `Record ${gsId} is already linked to Medusa draft ${record.medusaProductId}; refusing to replace it with ${options.medusaProductId}. Retry with the same id, or resolve the existing draft first.`,
+    );
   }
   await store.updateRecord(gsId, {
     state: "pushed_draft",

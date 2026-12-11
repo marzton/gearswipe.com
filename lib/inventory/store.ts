@@ -28,7 +28,14 @@ export interface InventoryStore {
   listProposals(gsId?: string): Promise<DiffProposal[]>;
 }
 
-/** DDL matching db/inventory-schema.ts; the same statements (sans IF NOT EXISTS) ship as migrations/0011_inventory_manager.sql for D1. */
+/**
+ * DDL matching db/inventory-schema.ts AND migrations/0011_inventory_manager.sql,
+ * including its CHECK constraints (dropship_eligible, lifecycle state, run
+ * status, proposal status) — the local store must enforce the same
+ * invariants as production D1, or local imports and tests can persist data
+ * production would reject. The same statements (sans IF NOT EXISTS) ship as
+ * the migration for D1.
+ */
 export const INVENTORY_TABLE_DDL = [
   `CREATE TABLE IF NOT EXISTS inventory_records (
     gs_id TEXT PRIMARY KEY NOT NULL,
@@ -51,7 +58,7 @@ export const INVENTORY_TABLE_DDL = [
     qty_on_hand INTEGER NOT NULL DEFAULT 0,
     po_eta_date TEXT,
     availability_checked_at INTEGER NOT NULL,
-    dropship_eligible TEXT NOT NULL DEFAULT 'unknown',
+    dropship_eligible TEXT NOT NULL DEFAULT 'unknown' CHECK (dropship_eligible IN ('unknown', 'confirmed', 'no')),
     eligibility_note TEXT,
     eligibility_confirmed_at INTEGER,
     gs_title TEXT,
@@ -59,7 +66,7 @@ export const INVENTORY_TABLE_DDL = [
     category TEXT,
     approved_selling_price_cents INTEGER,
     medusa_product_id TEXT,
-    state TEXT NOT NULL DEFAULT 'imported',
+    state TEXT NOT NULL DEFAULT 'imported' CHECK (state IN ('imported', 'needs_review', 'approved', 'pushed_draft', 'listed', 'rejected')),
     state_changed_at INTEGER NOT NULL,
     approved_by TEXT,
     approved_at INTEGER,
@@ -74,7 +81,7 @@ export const INVENTORY_TABLE_DDL = [
     id TEXT PRIMARY KEY NOT NULL,
     source_provider TEXT NOT NULL,
     source_ref TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'running',
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'completed', 'failed')),
     started_at INTEGER NOT NULL,
     finished_at INTEGER,
     rows_seen INTEGER NOT NULL DEFAULT 0,
@@ -91,7 +98,7 @@ export const INVENTORY_TABLE_DDL = [
     gs_id TEXT NOT NULL REFERENCES inventory_records (gs_id),
     run_id TEXT NOT NULL REFERENCES inventory_import_runs (id),
     changes_json TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'dismissed')),
     created_at INTEGER NOT NULL,
     resolved_at INTEGER,
     resolved_by TEXT
@@ -237,6 +244,10 @@ export interface LocalInventoryDb {
  */
 export function createLocalInventoryDb(filePath: string): LocalInventoryDb {
   const sqlite = new DatabaseSync(filePath);
+  // SQLite does not enforce foreign keys unless asked, per connection —
+  // production (the migration) turns them on, so the local store does too,
+  // before any table is created or written.
+  sqlite.exec("PRAGMA foreign_keys = ON;");
   for (const statement of INVENTORY_TABLE_DDL) sqlite.exec(statement);
   const db = drizzleProxy(
     async (sql, params, method) => {

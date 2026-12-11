@@ -72,6 +72,17 @@ export function normalizePoEtaDate(value: string): string | null {
   let year = Number.parseInt(match[3], 10);
   if (year < 100) year += 2000;
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  // Reject impossible calendar dates (02/31, 04/31, 02/29 in a non-leap
+  // year): Date.UTC silently rolls overflow days into the next month, so
+  // round-trip the components instead of trusting the range check.
+  const constructed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    constructed.getUTCFullYear() !== year ||
+    constructed.getUTCMonth() !== month - 1 ||
+    constructed.getUTCDate() !== day
+  ) {
+    return null;
+  }
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${year}-${pad(month)}-${pad(day)}`;
 }
