@@ -152,6 +152,16 @@ export function StorefrontCatalog({
               </span>
             </div>
 
+            {product.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={product.imageUrl}
+                alt={product.name}
+                loading="lazy"
+                className="mt-4 aspect-square w-full border border-[#ededeb] object-cover"
+              />
+            ) : null}
+
             <div className="flex flex-1 flex-col justify-between gap-4 pt-4">
               <div>
                 <h3 className="text-xl font-medium text-[#111111]">{product.name}</h3>
@@ -161,12 +171,31 @@ export function StorefrontCatalog({
               <div className="flex items-end justify-between gap-3 border-t border-[#ededeb] pt-4">
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
-                    {product.actionType === "quote" ? "Pricing" : "From"}
+                    {product.actionType === "quote"
+                      ? "Pricing"
+                      : product.actionType === "external"
+                        ? "Price"
+                        : "From"}
                   </p>
                   <p className="text-2xl font-semibold text-[#111111]">{product.priceLabel}</p>
                 </div>
 
-                {product.actionType === "quote" ? (
+                {product.actionType === "external" ? (
+                  product.externalPurchaseUrl ? (
+                    <a
+                      href={product.externalPurchaseUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626]"
+                    >
+                      {product.actionLabel}
+                    </a>
+                  ) : (
+                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+                      Not yet available
+                    </span>
+                  )
+                ) : product.actionType === "quote" ? (
                   <Link
                     href="/build/custom-pc"
                     className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
