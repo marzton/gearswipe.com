@@ -48,7 +48,13 @@ export async function POST(request: NextRequest) {
     message,
   });
 
-  await sendMailRouteNotification({
+  // The submission is already stored at this point; the notification email
+  // is a separate step whose outcome must be reported, not swallowed.
+  // `notification` reflects provider acceptance only — never delivery:
+  //   "accepted"       Resend accepted the notification send
+  //   "failed"         Resend was called and rejected/errored the send
+  //   "not_configured" no RESEND_API_KEY, so no send was attempted
+  const notificationResult = await sendMailRouteNotification({
     route: resolveMailRoute(workspace, "contact"),
     subject: subject || `${workspace} contact request`,
     name,
@@ -58,12 +64,32 @@ export async function POST(request: NextRequest) {
     formType: "contact",
   }).catch(() => null);
 
+  const notification = notificationResult?.success
+    ? "accepted"
+    : notificationResult?.reason === "not_configured"
+      ? "not_configured"
+      : "failed";
+
+  if (notification !== "accepted") {
+    console.error("Contact submission stored but notification not sent.", {
+      submissionId: result.row.id,
+      workspace,
+      email,
+      notification,
+      detail: notificationResult?.error ?? "notification send threw",
+    });
+  }
+
   return Response.json({
     ok: true,
-    message: "Thanks — your message has been routed.",
+    message:
+      notification === "accepted"
+        ? "Thanks — your message has been saved and the notification sent."
+        : "Thanks — your message has been saved. The notification email could not be sent, but your message is on file and will be reviewed.",
     workspace,
     route: result.route,
     storage: result.source,
+    notification,
   });
 }
 
