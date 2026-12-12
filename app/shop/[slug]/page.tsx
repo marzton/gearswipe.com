@@ -1,0 +1,124 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { findStoreProduct } from "../../../lib/store-catalog";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Shared object page for the public store catalog, rendered from catalog
+ * data by slug (AGENTS.md storefront publishing boundary: products are
+ * data, never per-product routes). Only `storeProducts` resolve here —
+ * preview products (lib/store-catalog.ts `previewStoreProducts`) are not
+ * public and return 404 until they are cleared and promoted.
+ */
+export default async function ShopProductPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
+  const product = findStoreProduct(slug);
+  if (!product) notFound();
+
+  return (
+    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
+      <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
+        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
+          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
+            Gearswipe
+          </Link>
+          <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
+            Back to shop
+          </Link>
+        </header>
+
+        <section className="py-8">
+          <div className="flex items-center gap-3">
+            <span className="border border-[#deded7] bg-white px-2 py-1 text-[11px] uppercase tracking-[0.28em] text-[#5f5f59]">
+              {product.category}
+            </span>
+            <span className="text-[11px] uppercase tracking-[0.28em] text-[#7a7a74]">
+              {product.badge}
+            </span>
+          </div>
+
+          <h1 className="mt-4 text-4xl font-semibold tracking-[-0.05em]">{product.name}</h1>
+          <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
+            {product.description}
+          </p>
+
+          {product.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={product.imageUrl}
+              alt={product.name}
+              className="mt-6 aspect-square w-full max-w-md border border-[#deded7] bg-white object-cover"
+            />
+          ) : null}
+
+          {product.specs && product.specs.length > 0 ? (
+            <section className="mt-8 border border-[#deded7] bg-white p-5">
+              <h2 className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
+                Specifications
+              </h2>
+              <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2">
+                {product.specs.map((spec) => (
+                  <div key={spec.label} className="border-t border-[#ededeb] pt-3">
+                    <dt className="text-[11px] uppercase tracking-[0.3em] text-[#7a7a74]">
+                      {spec.label}
+                    </dt>
+                    <dd className="mt-1 text-sm leading-6 text-[#111111]">{spec.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ) : null}
+
+          <div className="mt-8 flex flex-wrap items-end justify-between gap-4 border border-[#deded7] bg-white p-5">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
+                {product.actionType === "quote"
+                  ? "Pricing"
+                  : product.actionType === "external"
+                    ? "Price"
+                    : "From"}
+              </p>
+              <p className="text-3xl font-semibold">{product.priceLabel}</p>
+            </div>
+
+            {product.actionType === "external" ? (
+              product.externalPurchaseUrl ? (
+                <a
+                  href={product.externalPurchaseUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
+                >
+                  {product.actionLabel}
+                </a>
+              ) : (
+                <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-[#7a7a74]">
+                  Not yet available
+                </span>
+              )
+            ) : product.actionType === "quote" ? (
+              <Link
+                href="/build/custom-pc"
+                className="border border-[#111111] px-4 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
+              >
+                {product.actionLabel}
+              </Link>
+            ) : (
+              <Link
+                href="/shop"
+                className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
+              >
+                {product.actionLabel} — in the shop
+              </Link>
+            )}
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}

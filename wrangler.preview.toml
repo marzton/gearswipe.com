@@ -1,0 +1,51 @@
+# GearSwipe PREVIEW worker — Stripe payment-test environment ONLY.
+#
+# This config deploys a SEPARATE Worker (`gearswipe-preview`) bound to a
+# SEPARATE D1 database (`gearswipe-preview`). It exists so the Stripe
+# checkout/webhook lane can be exercised end to end against a Stripe
+# sandbox without touching the production store, the production database,
+# or production secrets. See docs/STRIPE-PREVIEW-TEST.md for the runbook.
+#
+# Hard boundaries:
+# - NEVER point this file's D1 binding at the production `gearswipe`
+#   database (f6a19265-b859-4573-8815-5e1907a519e3). The preview database
+#   below is isolated and holds only test data, including one clearly
+#   labeled, non-redeemable test license key (scripts/preview-seed.sql).
+# - NEVER bind production secrets here. The only secrets this Worker may
+#   hold are Stripe TEST-mode values (STRIPE_SECRET_KEY sk_test_... and
+#   the sandbox STRIPE_WEBHOOK_SECRET), set by Robert via
+#   `wrangler secret put --config wrangler.preview.toml` or the dashboard.
+#   lib/stripe-checkout.ts rejects live Stripe keys by design.
+# - No routes/custom domains: the preview is reached on its workers.dev
+#   URL (gearswipe-preview.goldshore.workers.dev), never on gearswipe.com.
+# - Deliberately omitted vs. production: the GS_API service binding and
+#   the research Workflow bindings. The payment-test lane (store, checkout,
+#   webhook, order status) does not use them; the newsletter route checks
+#   for GS_API before calling it and degrades without it.
+#
+# Deploy (Robert / CI, once Cloudflare access is available):
+#   npm run preview:deploy
+# That builds the app, derives dist/server/wrangler.preview.json from the
+# built config + this file (scripts/build-preview-deploy-config.mjs), and
+# deploys that. A plain `wrangler deploy --config wrangler.preview.toml`
+# does NOT work for this app: wrangler would bundle worker/index.ts itself
+# and fail on vinext's virtual modules — the deployable unit is the vinext
+# build output. This file remains the source of truth for the preview
+# Worker's name and database binding, and for local D1 work
+# (`wrangler d1 ... --config wrangler.preview.toml`).
+#
+# This file is the preview counterpart of the precedent set by
+# wrangler.quote-api.toml (a second config for a second Worker). The
+# production wrangler.toml is intentionally untouched.
+
+name = "gearswipe-preview"
+main = "worker/index.ts"
+
+compatibility_date = "2025-08-08"
+compatibility_flags = ["nodejs_compat", "enable_nodejs_process_v2"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gearswipe-preview"
+database_id = "813e176c-47df-4de7-a5e5-435f7069c851"
+migrations_dir = "migrations"
