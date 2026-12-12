@@ -1,8 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import { TurnstileField } from "./turnstile-field";
+import { Button, buttonClasses } from "./ui/button";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { Textarea } from "./ui/textarea";
 
 /**
  * The site's contact and newsletter subscribe forms.
@@ -19,15 +23,11 @@ import { TurnstileField } from "./turnstile-field";
  * delivery). The forms render that truthfully: full success only when the
  * notification was accepted; a "notice" state when the submission was
  * saved but the notification was not sent.
+ *
+ * Presentation rebuilt on the vercel/shop framework (MIT): the ui
+ * Input/Label/Textarea/Button primitives and framework type styles.
+ * Submission behavior is unchanged.
  */
-
-function SectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">
-      {children}
-    </p>
-  );
-}
 
 type FormState = {
   status: "idle" | "submitting" | "success" | "notice" | "error";
@@ -38,12 +38,12 @@ const idleState: FormState = { status: "idle", message: "" };
 
 function statusClass(status: FormState["status"]) {
   return status === "success"
-    ? "border-[#b8d8c2] bg-[#eef7ef] text-[#1c5536]"
+    ? "border-positive/40 bg-positive/10 text-positive"
     : status === "notice"
       ? "border-[#e3d9a8] bg-[#faf6e3] text-[#6a5c14]"
       : status === "error"
-        ? "border-[#efc1c1] bg-[#f8efef] text-[#8a1f1f]"
-        : "border-gs-hairline bg-white text-gs-muted";
+        ? "border-destructive/40 bg-destructive/5 text-destructive"
+        : "border-border bg-background text-muted-foreground";
 }
 
 type MailFormPayload = {
@@ -108,87 +108,55 @@ export function ContactForm() {
   }
 
   return (
-    <form
-      onSubmit={submitContact}
-      className="border border-gs-hairline bg-white p-5 shadow-[0_1px_0_rgba(16,16,16,0.03)] sm:p-6"
-    >
-      <div className="flex items-start justify-between gap-4 border-b border-[#ededeb] pb-4">
-        <div>
-          <SectionLabel>Contact</SectionLabel>
-          <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-gs-ink">
-            Talk to Gearswipe
-          </h2>
-          <p className="mt-2 max-w-lg text-sm leading-7 text-[#5f5f59]">
-            Ask about store setup, product sourcing, vendor licensing, or a custom
-            build quote.
-          </p>
-        </div>
-        <p className={`border px-3 py-2 text-sm ${statusClass(contactState.status)}`}>
-          {contactState.message || "Messages route to the right support inbox."}
+    <form onSubmit={submitContact} className="grid gap-5">
+      <div className="grid gap-2">
+        <h2 className="text-2xl sm:text-3xl">Talk to Gearswipe</h2>
+        <p className="max-w-lg text-sm text-muted-foreground">
+          Ask about store setup, product sourcing, vendor licensing, or a custom build quote.
         </p>
       </div>
 
-      <div className="mt-5 grid gap-3">
-        <div className="grid gap-3 md:grid-cols-2">
-          <label className="grid gap-2">
-            <span className="text-sm text-[#44443f]">Name</span>
-            <input
-              name="name"
-              className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
-              placeholder="Your name"
-            />
-          </label>
-          <label className="grid gap-2">
-            <span className="text-sm text-[#44443f]">Email</span>
-            <input
-              name="email"
-              type="email"
-              className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
-              placeholder="you@example.com"
-            />
-          </label>
+      <p className={`rounded-lg border px-4 py-3 text-sm ${statusClass(contactState.status)}`} role="status">
+        {contactState.message || "Messages route to the right support inbox."}
+      </p>
+
+      <div className="grid gap-5">
+        <div className="grid gap-5 md:grid-cols-2">
+          <div className="grid gap-2.5">
+            <Label htmlFor="contact-name">Name</Label>
+            <Input id="contact-name" name="name" placeholder="Your name" />
+          </div>
+          <div className="grid gap-2.5">
+            <Label htmlFor="contact-email">Email</Label>
+            <Input id="contact-email" name="email" type="email" placeholder="you@example.com" />
+          </div>
         </div>
 
-        <label className="grid gap-2">
-          <span className="text-sm text-[#44443f]">Company</span>
-          <input
-            name="company"
-            className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
-            placeholder="Optional"
-          />
-        </label>
+        <div className="grid gap-2.5">
+          <Label htmlFor="contact-company">Company</Label>
+          <Input id="contact-company" name="company" placeholder="Optional" />
+        </div>
 
-        <label className="grid gap-2">
-          <span className="text-sm text-[#44443f]">Subject</span>
-          <input
+        <div className="grid gap-2.5">
+          <Label htmlFor="contact-subject">Subject</Label>
+          <Input
+            id="contact-subject"
             name="subject"
-            className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
             placeholder="Product question, quote, vendor partnership..."
           />
-        </label>
+        </div>
 
-        <label className="grid gap-2">
-          <span className="text-sm text-[#44443f]">Message</span>
-          <textarea
-            name="message"
-            rows={5}
-            className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
-            placeholder="Tell us what you need..."
-          />
-        </label>
+        <div className="grid gap-2.5">
+          <Label htmlFor="contact-message">Message</Label>
+          <Textarea id="contact-message" name="message" rows={5} placeholder="Tell us what you need..." />
+        </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          className="border border-gs-ink bg-gs-ink px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-        >
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Button type="submit" size="lg">
           Send message
-        </button>
-        <Link
-          href="/signup"
-          className="border border-[#dcdcd6] px-4 py-3 text-sm text-gs-ink transition hover:border-gs-ink"
-        >
+        </Button>
+        <Link href="/signup" className={buttonClasses({ variant: "outline", size: "lg" })}>
           Join rewards
         </Link>
       </div>
@@ -229,35 +197,22 @@ export function SubscribeForm() {
   }
 
   return (
-    <form
-      onSubmit={submitSubscribe}
-      className="border border-gs-hairline bg-gs-paper p-5 sm:p-6"
-    >
-      <SectionLabel>Rewards signup</SectionLabel>
-      <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-gs-ink">
-        Get 100 points on join
-      </h2>
-      <p className="mt-2 text-sm leading-7 text-[#5f5f59]">
-        Early members get points, order updates, and launch access without
-        cluttering your inbox.
-      </p>
-      <p className={`mt-4 border px-3 py-2 text-sm ${statusClass(subscribeState.status)}`}>
+    <form onSubmit={submitSubscribe} className="grid gap-4 rounded-lg bg-accent p-5 sm:p-6">
+      <div className="grid gap-2">
+        <h2 className="text-2xl sm:text-3xl">Get 100 points on join</h2>
+        <p className="max-w-lg text-sm text-muted-foreground">
+          Early members get points, order updates, and launch access without cluttering your inbox.
+        </p>
+      </div>
+      <p className={`rounded-lg border px-4 py-3 text-sm ${statusClass(subscribeState.status)}`} role="status">
         {subscribeState.message || "Clean signup. Fast reward entry."}
       </p>
       <TurnstileField action="subscribe" />
-      <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
-        <input
-          name="email"
-          type="email"
-          className="border border-[#dcdcd6] bg-white px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
-          placeholder="Email address"
-        />
-        <button
-          type="submit"
-          className="border border-gs-ink bg-gs-ink px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-        >
+      <div className="grid gap-2.5 sm:grid-cols-[1fr_auto]">
+        <Input name="email" type="email" placeholder="Email address" aria-label="Email address" className="bg-background" />
+        <Button type="submit" className="h-9">
           Join now
-        </button>
+        </Button>
       </div>
     </form>
   );

@@ -1,12 +1,24 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { ContactForm, SubscribeForm } from "../../components/mail-forms";
+import { StoreProductCard } from "../../components/product-card";
+import { ShopFooter, ShopNav } from "../../components/shop-chrome";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
+import { Container } from "../../components/ui/container";
+import { ImagePlaceholder } from "../../components/ui/image-placeholder";
+import { Page } from "../../components/ui/page";
+import { Sections } from "../../components/ui/sections";
 import { storeProducts } from "../../lib/store-catalog";
-import { fetchMedusaProducts, medusaPilotConfig } from "../../lib/medusa-catalog";
+import { fetchMedusaProducts, medusaPilotConfig, type CatalogProduct } from "../../lib/medusa-catalog";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Shop surfaces rebuilt on the vercel/shop framework (MIT): the sticky
+ * Nav, Page/Container/Sections layout primitives, the ProductsGrid and
+ * ProductCard structure, and the framework footer. Catalog data, the
+ * Medusa preview gate, and the mail forms are unchanged.
+ */
 export default async function ShopPage({ searchParams }: {
   searchParams: Promise<{ page?: string | string[] }>;
 }) {
@@ -18,99 +30,146 @@ export default async function ShopPage({ searchParams }: {
         ? Math.min(10000, Math.max(1, Number(rawPage))) : 1;
       const catalog = await fetchMedusaProducts(config, { page });
       return (
-        <main className="mx-auto max-w-6xl p-6">
-          <Link href="/">GearSwipe</Link>
-          <h1 className="mt-4 text-3xl font-semibold">GearSwipe catalog preview</h1>
-          <p>Browse-only staging catalog. Ordering is disabled.</p>
-          {catalog.products.length === 0 && <p className="mt-6">No products published to this channel.</p>}
-          <ul className="mt-6 grid gap-4 md:grid-cols-3">
-            {catalog.products.map((product) => (
-              <li key={product.handle} className="border p-4">
-                <Link className="font-semibold underline" href={`/products/${product.handle}`}>{product.title}</Link>
-                {product.description && <p className="mt-2 line-clamp-3">{product.description}</p>}
-              </li>
-            ))}
-          </ul>
-          <nav aria-label="Catalog pages" className="mt-6 flex gap-4">
-            {page > 1 && <Link href={`/shop?page=${page - 1}`}>Previous</Link>}
-            {catalog.more && <Link href={`/shop?page=${page + 1}`}>Next</Link>}
-          </nav>
-        </main>
+        <div className="flex min-h-dvh flex-col">
+          <ShopNav />
+          <main className="flex flex-1 flex-col min-w-0">
+            <Page>
+              <Container>
+                <Sections>
+                  <div className="grid gap-4">
+                    <h1 className="text-3xl sm:text-4xl">GearSwipe catalog preview</h1>
+                    <p className="max-w-2xl text-base text-muted-foreground">
+                      Catalog preview — not yet for sale. Browse-only staging catalog.
+                      Ordering is disabled.
+                    </p>
+                  </div>
+                  {catalog.products.length === 0 && (
+                    <p className="text-base text-muted-foreground">No products published to this channel.</p>
+                  )}
+                  <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+                    {catalog.products.map((product) => (
+                      <MedusaProductCard key={product.handle} product={product} />
+                    ))}
+                  </div>
+                  <nav aria-label="Catalog pages" className="flex gap-5">
+                    {page > 1 && (
+                      <Link
+                        href={`/shop?page=${page - 1}`}
+                        className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        Previous
+                      </Link>
+                    )}
+                    {catalog.more && (
+                      <Link
+                        href={`/shop?page=${page + 1}`}
+                        className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        Next
+                      </Link>
+                    )}
+                  </nav>
+                </Sections>
+              </Container>
+            </Page>
+          </main>
+          <ShopFooter />
+        </div>
       );
     }
   } catch {
-    return <main className="p-6"><h1>Catalog temporarily unavailable</h1><p>Please try again later.</p></main>;
+    return (
+      <div className="flex min-h-dvh flex-col">
+        <ShopNav />
+        <main className="flex flex-1 flex-col min-w-0">
+          <Page>
+            <Container>
+              <Sections>
+                <h1 className="text-3xl sm:text-4xl">Catalog temporarily unavailable</h1>
+                <p className="text-base text-muted-foreground">Please try again later.</p>
+              </Sections>
+            </Container>
+          </Page>
+        </main>
+        <ShopFooter />
+      </div>
+    );
   }
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-gs-ink">
-      <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-gs-hairline py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-gs-muted">
-            Gearswipe
-          </Link>
-          <div className="flex gap-2">
-            <Link href="#contact" className="border border-gs-hairline px-3 py-2 text-sm">
-              Contact
-            </Link>
-            <Link href="/cart" className="border border-gs-hairline px-3 py-2 text-sm">
-              Cart
-            </Link>
-            <Link href="/signup" className="border border-gs-hairline px-3 py-2 text-sm">
-              Sign up
-            </Link>
-            <Link
-              href="/admin"
-              className="border border-gs-ink bg-gs-ink px-3 py-2 text-sm text-white"
-            >
-              Admin
-            </Link>
-          </div>
-        </header>
+    <div className="flex min-h-dvh flex-col">
+      <ShopNav />
+      <main className="flex flex-1 flex-col min-w-0">
+        <Page>
+          <Container>
+            <Sections>
+              <div className="grid gap-4">
+                <h1 className="text-4xl sm:text-5xl">The clean catalog.</h1>
+                <p className="max-w-2xl text-base text-muted-foreground">
+                  Fixed-price products move directly to cart checkout. Custom systems open a quote
+                  workflow instead of pretending to have a static price.
+                </p>
+              </div>
 
-        <section className="py-8">
-          <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">Shop</p>
-          <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">The clean catalog.</h1>
-          <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
-            Fixed-price products move directly to cart checkout. Custom systems open a quote
-            workflow instead of pretending to have a static price.
+              <StorefrontCatalog
+                eyebrow="Store inventory"
+                title="Shop by category."
+                description="Pick fixed-price items, keep custom builds in the quote lane, and move straight to checkout when you’re ready."
+                products={storeProducts}
+              />
+
+              <section id="contact" className="scroll-mt-20">
+                <ContactForm />
+              </section>
+            </Sections>
+          </Container>
+        </Page>
+      </main>
+      <ShopFooter>
+        <div className="grid gap-4">
+          <p className="max-w-md text-sm leading-6 text-muted-foreground">
+            Gearswipe is a focused tech storefront for practical products. Questions about an
+            order or a product?{" "}
+            <Link href="#contact" className="text-foreground underline underline-offset-4">
+              Talk to Gearswipe
+            </Link>
+            .
           </p>
-        </section>
+          <SubscribeForm />
+        </div>
+      </ShopFooter>
+    </div>
+  );
+}
 
-        <StorefrontCatalog
-          eyebrow="Store inventory"
-          title="Shop by category."
-          description="Pick fixed-price items, keep custom builds in the quote lane, and move straight to checkout when you’re ready."
-          products={storeProducts}
-        />
-
-        <section id="contact" className="border-t border-gs-hairline py-8">
-          <ContactForm />
-        </section>
-
-        <footer className="mt-auto border-t border-gs-hairline py-8">
-          <div className="grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
-            <div>
-              <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">
-                Gearswipe
-              </p>
-              <p className="mt-3 max-w-md text-sm leading-7 text-[#5f5f59]">
-                Gearswipe is a focused tech storefront for practical products.
-                Questions about an order or a product?{" "}
-                <Link href="#contact" className="text-gs-ink underline">
-                  Talk to Gearswipe
-                </Link>
-                .
-              </p>
-              <p className="mt-4 flex gap-4 text-sm text-gs-ink">
-                <Link href="/privacy">Privacy</Link>
-                <Link href="/terms">Terms</Link>
-                <Link href="/accessibility">Accessibility</Link>
-              </p>
-            </div>
-            <SubscribeForm />
-          </div>
-        </footer>
+function MedusaProductCard({ product }: { product: CatalogProduct }) {
+  return (
+    <article data-slot="product-card" className="relative flex flex-col h-full overflow-hidden">
+      <div data-slot="product-card-image-container" className="flex flex-col">
+        <div data-slot="product-card-image" className="relative aspect-square overflow-hidden bg-accent">
+          <Link href={`/products/${product.handle}`} aria-label={product.title} className="absolute inset-0">
+            {product.thumbnail ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={product.thumbnail}
+                alt={product.title}
+                className="absolute inset-0 size-full object-cover"
+                loading="lazy"
+              />
+            ) : (
+              <ImagePlaceholder className="size-full" />
+            )}
+          </Link>
+        </div>
+        <div data-slot="product-card-content" className="flex flex-col flex-1 py-2.5">
+          <h3
+            data-slot="product-card-title"
+            className="text-sm font-medium text-foreground line-clamp-1"
+          >
+            <Link href={`/products/${product.handle}`}>{product.title}</Link>
+          </h3>
+          <p className="text-sm text-muted-foreground">Catalog preview — not yet for sale</p>
+        </div>
       </div>
-    </main>
+    </article>
   );
 }

@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { addToCart, getCartCount, readCart } from "../lib/cart";
+import { cn } from "../lib/cn";
 import {
   isStripeCheckoutProductId,
   storeCategoryOrder,
   storeProducts,
   type StoreProduct,
 } from "../lib/store-catalog";
+import { StoreProductCard } from "./product-card";
+import { buttonClasses } from "./ui/button";
 
 type StorefrontCatalogProps = {
   eyebrow: string;
@@ -18,8 +21,14 @@ type StorefrontCatalogProps = {
   products?: ReadonlyArray<StoreProduct>;
 };
 
+/**
+ * Catalog surface rebuilt on the vercel/shop framework (MIT):
+ * ProductsGrid header (text-2xl sm:text-3xl) and grid
+ * (grid-cols-2 gap-5 lg:grid-cols-4), ProductCard parts, and the
+ * option-picker pill treatment for the category filter. Cart, sold-out,
+ * and checkout behavior is unchanged from the previous implementation.
+ */
 export function StorefrontCatalog({
-  eyebrow,
   title,
   description,
   showCartSummary = true,
@@ -102,161 +111,124 @@ export function StorefrontCatalog({
     return products.filter((product) => product.category === activeCategory);
   }, [activeCategory, products]);
 
-  return (
-    <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[0.95fr_1.05fr]">
-      <div className="border border-[#deded7] bg-white p-5 sm:p-6">
-        <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">{eyebrow}</p>
-        <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">{title}</h2>
-        <p className="mt-3 max-w-2xl text-sm leading-7 text-[#5f5f59]">{description}</p>
+  const actionFor = (product: StoreProduct) => {
+    if (product.actionType === "external") {
+      return product.externalPurchaseUrl ? (
+        <a
+          href={product.externalPurchaseUrl}
+          target="_blank"
+          rel="noreferrer"
+          className={buttonClasses({ className: "w-full" })}
+        >
+          {product.actionLabel}
+        </a>
+      ) : (
+        <span
+          className={buttonClasses({
+            variant: "secondary",
+            className: "w-full text-muted-foreground",
+          })}
+          aria-disabled="true"
+        >
+          Not yet available
+        </span>
+      );
+    }
+    if (product.actionType === "quote") {
+      return (
+        <Link href="/build/custom-pc" className={buttonClasses({ variant: "outline", className: "w-full" })}>
+          {product.actionLabel}
+        </Link>
+      );
+    }
+    if (isStripeCheckoutProductId(product.id)) {
+      if (soldOut.has(product.id)) return null; // the card image carries the Sold out overlay
+      return (
+        <button
+          type="button"
+          disabled={buying === product.id}
+          onClick={() => buyNow(product.id)}
+          className={buttonClasses({ className: "w-full" })}
+        >
+          {buying === product.id ? "Starting…" : "Buy now"}
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          addToCart(product.id, 1);
+          setCartCount((current) => current + 1);
+        }}
+        className={buttonClasses({ variant: "outline", className: "w-full" })}
+      >
+        {product.actionLabel}
+      </button>
+    );
+  };
 
-        <div className="mt-5 flex flex-wrap gap-2">
+  return (
+    <section className="grid gap-10">
+      <div className="grid gap-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl sm:text-3xl">{title}</h2>
+          <Link
+            href="/cart"
+            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+          >
+            Cart{cartCount > 0 ? ` (${cartCount})` : ""}
+          </Link>
+        </div>
+        <p className="max-w-2xl text-base text-muted-foreground">{description}</p>
+        <div className="flex flex-wrap gap-2">
           {categories.map((category) => (
             <button
               key={category}
               type="button"
               onClick={() => setActiveCategory(category)}
-              className={`border px-3 py-2 text-sm transition ${
+              aria-pressed={activeCategory === category}
+              className={cn(
+                "grid px-5 text-center text-sm rounded-lg transition-all border py-2",
                 activeCategory === category
-                  ? "border-[#111111] bg-[#111111] text-white"
-                  : "border-[#deded7] bg-white text-[#111111] hover:border-[#111111]"
-              }`}
+                  ? "font-medium border-foreground text-foreground"
+                  : "font-normal border-border text-muted-foreground hover:border-foreground hover:text-foreground",
+              )}
             >
               {category}
             </button>
           ))}
         </div>
-
-        <div className="mt-5 flex items-center justify-between border border-[#ededeb] bg-[#fafaf8] px-4 py-3">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.3em] text-[#7a7a74]">Cart</p>
-            <p className="text-sm text-[#5f5f59]">{cartCount} item{cartCount === 1 ? "" : "s"} saved</p>
-          </div>
-          <Link
-            href="/cart"
-            className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626]"
-          >
-            View cart
-          </Link>
-        </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
         {filteredProducts.map((product) => (
-          <article key={product.id} className="flex h-full flex-col border border-[#deded7] bg-white p-4">
-            <div className="flex items-center justify-between gap-3 border-b border-[#ededeb] pb-3">
-              <span className="border border-[#deded7] bg-[#fafaf8] px-2 py-1 text-[11px] uppercase tracking-[0.28em] text-[#5f5f59]">
-                {product.category}
-              </span>
-              <span className="text-[11px] uppercase tracking-[0.28em] text-[#7a7a74]">
-                {product.badge}
-              </span>
-            </div>
-
-            {product.imageUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={product.imageUrl}
-                alt={product.name}
-                loading="lazy"
-                className="mt-4 aspect-square w-full border border-[#ededeb] object-cover"
-              />
-            ) : null}
-
-            <div className="flex flex-1 flex-col justify-between gap-4 pt-4">
-              <div>
-                <h3 className="text-xl font-medium text-[#111111]">{product.name}</h3>
-                <p className="mt-2 text-sm leading-7 text-[#5f5f59]">{product.description}</p>
-              </div>
-
-              <div className="flex items-end justify-between gap-3 border-t border-[#ededeb] pt-4">
-                <div>
-                  <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
-                    {product.actionType === "quote"
-                      ? "Pricing"
-                      : product.actionType === "external"
-                        ? "Price"
-                        : "From"}
-                  </p>
-                  <p className="text-2xl font-semibold text-[#111111]">{product.priceLabel}</p>
-                </div>
-
-                {product.actionType === "external" ? (
-                  product.externalPurchaseUrl ? (
-                    <a
-                      href={product.externalPurchaseUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626]"
-                    >
-                      {product.actionLabel}
-                    </a>
-                  ) : (
-                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
-                      Not yet available
-                    </span>
-                  )
-                ) : product.actionType === "quote" ? (
-                  <Link
-                    href="/build/custom-pc"
-                    className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
-                  >
-                    {product.actionLabel}
-                  </Link>
-                ) : isStripeCheckoutProductId(product.id) ? (
-                  soldOut.has(product.id) ? (
-                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
-                      Sold out
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={buying === product.id}
-                      onClick={() => buyNow(product.id)}
-                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
-                    >
-                      {buying === product.id ? "Starting…" : "Buy now"}
-                    </button>
-                  )
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      addToCart(product.id, 1);
-                      setCartCount((current) => current + 1);
-                    }}
-                    className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
-                  >
-                    {product.actionLabel}
-                  </button>
-                )}
-              </div>
-            </div>
-          </article>
+          <StoreProductCard
+            key={product.id}
+            product={product}
+            soldOut={soldOut.has(product.id)}
+            action={actionFor(product)}
+          />
         ))}
       </div>
 
       {buyError ? (
-        <p className="border border-[#deded7] bg-white px-4 py-3 text-sm text-[#111111] lg:col-span-2" role="alert">
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">
           {buyError}
         </p>
       ) : null}
 
       {showCartSummary ? (
-        <div className="border border-[#deded7] bg-[#fafaf8] p-5 sm:p-6 lg:col-span-2">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Checkout lane</p>
-              <h3 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">
-                Fixed-price items can move straight to request checkout.
-              </h3>
-            </div>
-            <Link
-              href="/cart"
-              className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-            >
-              Open cart and checkout
-            </Link>
+        <div className="flex flex-col gap-4 rounded-lg bg-accent p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="grid gap-1">
+            <h3 className="text-xl">Checkout lane</h3>
+            <p className="text-sm text-muted-foreground">
+              Fixed-price items can move straight to request checkout.
+            </p>
           </div>
+          <Link href="/cart" className={buttonClasses({ size: "lg", className: "shrink-0" })}>
+            Open cart and checkout
+          </Link>
         </div>
       ) : null}
     </section>

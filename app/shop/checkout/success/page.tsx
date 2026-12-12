@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatMoney } from "../../../../lib/cart";
+import { Price } from "../../../../components/product/price";
+import { ShopFooter, ShopNav } from "../../../../components/shop-chrome";
+import { buttonClasses } from "../../../../components/ui/button";
+import { Container } from "../../../../components/ui/container";
+import { Page } from "../../../../components/ui/page";
+import { Sections } from "../../../../components/ui/sections";
 
 type OrderState =
   | { phase: "loading" }
@@ -15,6 +21,11 @@ type OrderState =
       licenseKey: string | null;
     };
 
+/**
+ * Checkout success page restyled on the vercel/shop framework (MIT):
+ * shop chrome, layout primitives, and the mono price treatment.
+ * Order polling and delivery behavior is unchanged.
+ */
 export default function CheckoutSuccessPage() {
   const [state, setState] = useState<OrderState>({ phase: "loading" });
 
@@ -77,66 +88,70 @@ export default function CheckoutSuccessPage() {
   }, []);
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-12 sm:px-6">
-      <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Gearswipe</p>
-      <h1 className="mt-2 text-3xl font-semibold tracking-[-0.05em] text-[#111111]">
-        Payment received
-      </h1>
+    <div className="flex min-h-dvh flex-col">
+      <ShopNav />
+      <main className="flex flex-1 flex-col min-w-0">
+        <Page>
+          <Container>
+            <Sections>
+              <h1 className="text-3xl sm:text-4xl">Payment received</h1>
 
-      <section className="mt-6 border border-[#deded7] bg-white p-5 sm:p-6">
-        {state.phase === "loading" ? (
-          <p className="text-sm leading-7 text-[#5f5f59]">Confirming your order…</p>
-        ) : null}
+              <section className="max-w-3xl rounded-lg bg-accent p-5 sm:p-6">
+                {state.phase === "loading" ? (
+                  <p className="text-sm leading-6 text-muted-foreground">Confirming your order…</p>
+                ) : null}
 
-        {state.phase === "error" ? (
-          <p className="text-sm leading-7 text-[#5f5f59]">{state.message}</p>
-        ) : null}
+                {state.phase === "error" ? (
+                  <p className="text-sm leading-6 text-muted-foreground">{state.message}</p>
+                ) : null}
 
-        {state.phase === "ready" ? (
-          <div className="grid gap-4">
-            <div className="flex items-center justify-between border-b border-[#ededeb] pb-3">
-              <span className="text-sm text-[#5f5f59]">{state.productName}</span>
-              <span className="text-sm font-medium text-[#111111]">
-                {formatMoney(state.amountCents)}
-              </span>
-            </div>
+                {state.phase === "ready" ? (
+                  <div className="grid gap-4">
+                    <div className="flex items-center justify-between border-b border-border pb-3">
+                      <span className="text-sm text-muted-foreground">{state.productName}</span>
+                      <Price label={formatMoney(state.amountCents)} className="text-sm" />
+                    </div>
 
-            {state.status === "fulfilled" && state.licenseKey ? (
-              <>
-                <p className="text-sm leading-7 text-[#5f5f59]">
-                  Your license key is ready. Save it somewhere safe — this page is
-                  the delivery receipt.
-                </p>
-                <code className="block border border-[#111111] bg-[#fafaf8] px-4 py-3 text-base font-semibold tracking-wide text-[#111111] select-all">
-                  {state.licenseKey}
-                </code>
-              </>
-            ) : null}
+                    {state.status === "fulfilled" && state.licenseKey ? (
+                      <>
+                        <p className="text-sm leading-6 text-muted-foreground">
+                          Your license key is ready. Save it somewhere safe — this page is
+                          the delivery receipt.
+                        </p>
+                        <code className="block rounded-lg bg-background px-4 py-3 font-mono text-base font-medium tracking-wide select-all">
+                          {state.licenseKey}
+                        </code>
+                      </>
+                    ) : null}
 
-            {state.status === "fulfillment_failed" ? (
-              <p className="text-sm leading-7 text-[#5f5f59]">
-                Your payment went through but delivery needs a human touch. We
-                have your order flagged — contact us with your Stripe receipt
-                and we will deliver your key or refund you.
-              </p>
-            ) : null}
+                    {state.status === "fulfillment_failed" ? (
+                      <p className="text-sm leading-6 text-muted-foreground">
+                        Your payment went through but delivery needs a human touch. We
+                        have your order flagged — contact us with your Stripe receipt
+                        and we will deliver your key or refund you.
+                      </p>
+                    ) : null}
 
-            {state.status !== "fulfilled" && state.status !== "fulfillment_failed" ? (
-              <p className="text-sm leading-7 text-[#5f5f59]">
-                Your payment is confirmed and your key is being prepared. Refresh
-                this page in a few seconds.
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-      </section>
+                    {state.status !== "fulfilled" && state.status !== "fulfillment_failed" ? (
+                      <p className="text-sm leading-6 text-muted-foreground">
+                        Your payment is confirmed and your key is being prepared. Refresh
+                        this page in a few seconds.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
 
-      <Link
-        href="/shop"
-        className="mt-6 inline-block border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-      >
-        Back to the shop
-      </Link>
-    </main>
+              <div>
+                <Link href="/shop" className={buttonClasses({ size: "lg" })}>
+                  Back to the shop
+                </Link>
+              </div>
+            </Sections>
+          </Container>
+        </Page>
+      </main>
+      <ShopFooter />
+    </div>
   );
 }
