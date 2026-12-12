@@ -25,9 +25,8 @@ import { Sections } from "./ui/sections";
  */
 
 const NAV_ITEMS = [
-  { title: "Shop", url: "/shop" },
-  { title: "Compare", url: "/compare" },
-  { title: "Field Tests", url: "/field-tests" },
+  { title: "Compare", url: "/#compare" },
+  { title: "Field Tests", url: "/#field-tests" },
 ] as const;
 
 function CartLink() {
