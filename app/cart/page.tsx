@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   clearCart,
   formatMoney,
+  type CartEntry,
   getCartCount,
   readCart,
   removeFromCart,
