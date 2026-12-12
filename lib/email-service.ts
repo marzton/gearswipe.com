@@ -94,10 +94,13 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`Email send failed: ${errorMessage}`)
 
+    if (typeof data?.id !== 'string' || data.id.length === 0) {
+      throw new Error('Resend response missing message id')
+    }
+
     return {
-      success: false,
-      reason: 'provider_error',
-      error: errorMessage,
+      success: true,
+      messageId: data.id,
     }
   }
 }
