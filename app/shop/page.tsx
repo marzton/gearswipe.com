@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { headers } from "next/headers";
+import { ContactForm, SubscribeForm } from "../../components/mail-forms";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
 import { storeProducts } from "../../lib/store-catalog";
 import { fetchMedusaProducts, medusaPilotConfig } from "../../lib/medusa-catalog";
@@ -41,22 +42,25 @@ export default async function ShopPage({ searchParams }: {
     return <main className="p-6"><h1>Catalog temporarily unavailable</h1><p>Please try again later.</p></main>;
   }
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
+    <main className="min-h-screen bg-[#fbfbf8] text-gs-ink">
       <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
+        <header className="flex items-center justify-between border-b border-gs-hairline py-4">
+          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-gs-muted">
             Gearswipe
           </Link>
           <div className="flex gap-2">
-            <Link href="/cart" className="border border-[#deded7] px-3 py-2 text-sm">
+            <Link href="#contact" className="border border-gs-hairline px-3 py-2 text-sm">
+              Contact
+            </Link>
+            <Link href="/cart" className="border border-gs-hairline px-3 py-2 text-sm">
               Cart
             </Link>
-            <Link href="/signup" className="border border-[#deded7] px-3 py-2 text-sm">
+            <Link href="/signup" className="border border-gs-hairline px-3 py-2 text-sm">
               Sign up
             </Link>
             <Link
               href="/admin"
-              className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm text-white"
+              className="border border-gs-ink bg-gs-ink px-3 py-2 text-sm text-white"
             >
               Admin
             </Link>
@@ -64,7 +68,7 @@ export default async function ShopPage({ searchParams }: {
         </header>
 
         <section className="py-8">
-          <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Shop</p>
+          <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">Shop</p>
           <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">The clean catalog.</h1>
           <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
             Fixed-price products move directly to cart checkout. Custom systems open a quote
@@ -78,6 +82,34 @@ export default async function ShopPage({ searchParams }: {
           description="Pick fixed-price items, keep custom builds in the quote lane, and move straight to checkout when you’re ready."
           products={storeProducts}
         />
+
+        <section id="contact" className="border-t border-gs-hairline py-8">
+          <ContactForm />
+        </section>
+
+        <footer className="mt-auto border-t border-gs-hairline py-8">
+          <div className="grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">
+                Gearswipe
+              </p>
+              <p className="mt-3 max-w-md text-sm leading-7 text-[#5f5f59]">
+                Gearswipe is a focused tech storefront for practical products.
+                Questions about an order or a product?{" "}
+                <Link href="#contact" className="text-gs-ink underline">
+                  Talk to Gearswipe
+                </Link>
+                .
+              </p>
+              <p className="mt-4 flex gap-4 text-sm text-gs-ink">
+                <Link href="/privacy">Privacy</Link>
+                <Link href="/terms">Terms</Link>
+                <Link href="/accessibility">Accessibility</Link>
+              </p>
+            </div>
+            <SubscribeForm />
+          </div>
+        </footer>
       </div>
     </main>
   );

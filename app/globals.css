@@ -4,11 +4,21 @@
   --background: #0b0f14;
   --foreground: #f4f7fb;
   --radius: 0;
+  /* Shop design tokens (docs/SHOP-UX-PLAN.md §6): the storefront palette,
+     formalized as variables so shop surfaces share one styling basis. */
+  --gs-ink: #111111;
+  --gs-paper: #fafaf8;
+  --gs-hairline: #deded7;
+  --gs-muted: #76766f;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-gs-ink: var(--gs-ink);
+  --color-gs-paper: var(--gs-paper);
+  --color-gs-hairline: var(--gs-hairline);
+  --color-gs-muted: var(--gs-muted);
   --font-sans: var(--font-space-grotesk);
   --font-mono: var(--font-inter);
 }
