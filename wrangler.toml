@@ -51,9 +51,17 @@ service = "gs-api"
 #
 # Do NOT add routes or environment variables here. Service bindings that are
 # part of the canonical application contract are version-controlled here.
-# The `[[d1_databases]]` block above is the one deliberate exception: it is
+# The `[[d1_databases]]` block above is a deliberate exception: it is
 # version-controlled so `wrangler deploy` always sets it, after the dashboard
 # lacking it took production down (see the comment above that block).
+# The `[vars]` block above is the second deliberate exception, on the same
+# reasoning: the Cloudflare Access audience/team-domain and the operator
+# allowlist are part of the auth contract the code verifies against, and
+# the mail sender identity must match the Resend-verified domain — all
+# four are non-secret, and `wrangler deploy` must set them deterministically
+# rather than depend on dashboard state. Secrets (RESEND_API_KEY,
+# AUTH_SECRET, …) NEVER go here; they stay dashboard-side. See
+# DEPLOYMENT.md § Dashboard Configuration, item 3.
 # Do not also configure a `DB` D1 binding in the dashboard for this Worker —
 # `wrangler deploy` overwrites it from this file on every deploy, so a
 # dashboard-side value would just be silently discarded.
