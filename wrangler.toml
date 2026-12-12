@@ -28,6 +28,11 @@ compatibility_flags = ["nodejs_compat", "enable_nodejs_process_v2"]
 CLOUDFLARE_ACCESS_AUDIENCE = "c3535a0ea385a15a3e5c740856d5cb5d8ff8b40963f45ad05e4c3a988f6a4b9e"
 CLOUDFLARE_ACCESS_TEAM_DOMAIN = "goldshore.cloudflareaccess.com"
 GEARSWIPE_ADMIN_EMAILS = "marstonr6@gmail.com,goldshorelabs@gmail.com,admin@goldshore.ai,admin@goldshore.org"
+# Outbound mail identity for the contact/subscribe notifications
+# (lib/email-service.ts). Send-only address on the Resend-verified domain;
+# inbound role mail uses contact@gearswipe.com, which Email Routing
+# forwards to the GearSwipe Gmail.
+EMAIL_FROM = "no-reply@gearswipe.com"
 
 # Canonical production catalog/job store. The live Worker currently lacks this
 # binding even though `db/index.ts` fails closed when DB is unavailable.
