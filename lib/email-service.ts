@@ -83,6 +83,18 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
 
     const data = await response.json()
 
+    // A 2xx without a message id is not an accepted send: Resend accepted
+    // nothing we can reference, so report it as a provider failure rather
+    // than a success with an undefined id.
+    if (typeof data?.id !== 'string' || data.id.length === 0) {
+      console.error('Email send failed: Resend response missing message id')
+      return {
+        success: false,
+        reason: 'provider_error',
+        error: 'Resend response missing message id',
+      }
+    }
+
     // Log successful send (optional - implement D1 logging if needed)
     console.log(`Email sent: ${data.id} to ${to}`)
 
@@ -94,13 +106,10 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`Email send failed: ${errorMessage}`)
 
-    if (typeof data?.id !== 'string' || data.id.length === 0) {
-      throw new Error('Resend response missing message id')
-    }
-
     return {
-      success: true,
-      messageId: data.id,
+      success: false,
+      reason: 'provider_error',
+      error: errorMessage,
     }
   }
 }
