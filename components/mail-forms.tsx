@@ -59,10 +59,10 @@ function storedState(
   successFallback: string,
   noticeFallback: string,
 ): FormState {
-  if (payload?.notification && payload.notification !== "accepted") {
+  if (payload?.notification !== "accepted") {
     return {
       status: "notice",
-      message: payload.message ?? noticeFallback,
+      message: payload?.message ?? noticeFallback,
     };
   }
   return {
