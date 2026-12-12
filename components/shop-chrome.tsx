@@ -179,9 +179,6 @@ export function ShopNav() {
           <Link href="/signup" className="hidden text-sm hover:opacity-70 transition-opacity sm:block">
             Sign up
           </Link>
-          <Link href="/admin" className="hidden text-sm hover:opacity-70 transition-opacity sm:block">
-            Admin
-          </Link>
           <CartLink />
         </div>
       </Container>
