@@ -4,6 +4,10 @@
  * 1-based physical line it starts on and its raw text as received — both are
  * provenance inputs (the payload hash and the evidence ref are computed over
  * the raw record, not a re-serialization).
+ *
+ * Fail closed: input that ends inside a quoted field (a truncated file) is
+ * rejected with an error. Emitting the partial record would hand callers a
+ * row whose remaining columns are silently absent.
  */
 export interface CsvRecord {
   /** 1-based physical line number where this record starts. */
@@ -77,6 +81,13 @@ export function parseCsv(text: string): CsvRecord[] {
     field += ch;
     raw += ch;
     i += 1;
+  }
+  // EOF inside a quoted field means the input was truncated mid-record:
+  // reject the whole input rather than emitting a partial record.
+  if (inQuotes) {
+    throw new Error(
+      `CSV parse error: unterminated quoted field in the record starting at line ${recordLine} (end of input reached inside a quoted field)`,
+    );
   }
   // Trailing record without a final newline.
   if (field !== "" || fields.length > 0 || raw !== "") endRecord();
