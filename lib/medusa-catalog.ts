@@ -2,6 +2,7 @@ export type CatalogProduct = {
   handle: string;
   title: string;
   description: string | null;
+  thumbnail: string | null;
   variants: string[];
 };
 
@@ -48,7 +49,7 @@ export async function fetchMedusaProducts(
   const url = new URL("/store/products", config.origin);
   url.searchParams.set("limit", String(limit));
   url.searchParams.set("offset", String(offset));
-  url.searchParams.set("fields", "title,handle,description,variants.title");
+  url.searchParams.set("fields", "title,handle,description,thumbnail,variants.title");
   if (options.handle) url.searchParams.set("handle", options.handle);
   const response = await request(url, {
     method: "GET",
@@ -71,8 +72,10 @@ export async function fetchMedusaProducts(
     if (!isHandle(handle) || !title || seen.has(handle) ||
         (options.handle && options.handle !== handle)) continue;
     seen.add(handle);
+    const thumbnail = plain(item.thumbnail, 2048);
     products.push({
       handle, title, description: plain(item.description, 4000) || null,
+      thumbnail: /^https?:\/\//i.test(thumbnail) ? thumbnail : null,
       variants: Array.isArray(item.variants)
         ? item.variants.slice(0, 100).map((variant) => plain(object(variant).title, 100)).filter(Boolean)
         : [],

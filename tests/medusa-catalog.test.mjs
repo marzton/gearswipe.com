@@ -36,10 +36,18 @@ test("reads the channel-scoped Store API and keeps only the requested handle", a
     assert.equal(init.redirect, "error");
     return Response.json({ products: [product], count: 1 });
   });
-  assert.deepEqual(result, { products: [{ ...product, variants: ["Medium"] }], more: false });
+  assert.deepEqual(result, { products: [{ handle: product.handle, title: product.title, description: product.description, thumbnail: null, variants: ["Medium"] }], more: false });
   const notFound = await fetchMedusaProducts(cfg, { handle: "draft" },
     async () => Response.json({ products: [product], count: 1 }));
   assert.deepEqual(notFound.products, []);
+});
+
+test("keeps an http(s) thumbnail and drops anything else", async () => {
+  const withImage = { handle: "mug", title: "Mug", description: null, thumbnail: "https://cdn.example/mug.png", variants: [] };
+  const result = await fetchMedusaProducts(cfg, {}, async () =>
+    Response.json({ products: [withImage, { ...withImage, handle: "bad", thumbnail: "javascript:alert(1)" }], count: 2 }));
+  assert.equal(result.products[0].thumbnail, "https://cdn.example/mug.png");
+  assert.equal(result.products[1].thumbnail, null);
 });
 
 test("paginates, rejects invalid handles before sending requests, and fails closed", async () => {
