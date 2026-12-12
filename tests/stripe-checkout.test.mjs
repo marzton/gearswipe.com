@@ -212,6 +212,7 @@ test("fulfillment delivers one key and duplicate webhooks stay idempotent", asyn
 
   const session = {
     id: "cs_test_fulfill",
+    payment_status: "paid",
     customer_details: { email: "buyer@example.com" },
   };
 
@@ -234,7 +235,10 @@ test("fulfillment with an empty pool marks the order fulfillment_failed", async 
   const order = await createOrder(db, { productId: WIN, amountCents: 549 });
   await attachStripeSession(db, order.id, "cs_test_empty");
 
-  const result = await fulfillCheckoutSession(db, { id: "cs_test_empty" });
+  const result = await fulfillCheckoutSession(db, {
+    id: "cs_test_empty",
+    payment_status: "paid",
+  });
   assert.equal(result.status, "fulfillment_failed");
   assert.equal(result.order.status, "fulfillment_failed");
 });

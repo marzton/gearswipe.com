@@ -20,7 +20,7 @@ export function toCatalogSearchResult(product: StoreProduct): CatalogSearchResul
     name: product.name,
     description: product.description,
     priceCents: product.priceCents,
-    url: "/store",
+    url: "/shop",
   };
 }
 
