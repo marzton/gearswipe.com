@@ -12,10 +12,30 @@ interface EmailOptions {
   from?: string
 }
 
+/**
+ * Why a send did not happen:
+ * - 'not_configured': RESEND_API_KEY is missing, so no send was attempted.
+ *   This is the ONLY configuration problem this module can detect. In
+ *   particular it cannot detect an unverifiable sender: a `from` address
+ *   whose domain is not verified with Resend is only rejected by Resend at
+ *   send time and therefore surfaces as 'provider_error'.
+ * - 'provider_error': Resend was called and rejected the send, or the
+ *   request itself failed (network, malformed response, ...).
+ */
+export type EmailFailureReason = 'not_configured' | 'provider_error'
+
 interface SendEmailResult {
+  /**
+   * `success` means the provider ACCEPTED the send (Resend returned a
+   * message id). Acceptance is not delivery: nothing in this module can
+   * observe whether the message reached an inbox, and callers must not
+   * word outcomes as delivery.
+   */
   success: boolean
   messageId?: string
   error?: string
+  /** Present on every failure; distinguishes the two operator problems. */
+  reason?: EmailFailureReason
 }
 
 export async function sendEmail(options: EmailOptions): Promise<SendEmailResult> {
@@ -26,10 +46,17 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
     console.error('Missing RESEND_API_KEY environment variable')
     return {
       success: false,
+      reason: 'not_configured',
       error: 'Email service not configured',
     }
   }
 
+  // Sender precedence: a caller-provided `from` wins over EMAIL_FROM.
+  // Mail-route notifications (sendMailRouteNotification below) always pass
+  // the route's `from` from lib/mail-routing.ts — for the Gearswipe contact
+  // route that is no-reply@gearswipe.com — so THAT address's domain is the
+  // one that must be verified with Resend; setting EMAIL_FROM alone does
+  // not change the sender for those notifications.
   const fromEmail = from || process.env.EMAIL_FROM || 'noreply@example.com'
 
   try {
@@ -67,9 +94,13 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`Email send failed: ${errorMessage}`)
 
+    if (typeof data?.id !== 'string' || data.id.length === 0) {
+      throw new Error('Resend response missing message id')
+    }
+
     return {
-      success: false,
-      error: errorMessage,
+      success: true,
+      messageId: data.id,
     }
   }
 }

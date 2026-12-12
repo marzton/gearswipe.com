@@ -53,7 +53,13 @@ export async function POST(request: NextRequest) {
 
   const result = await storeNewsletterSignup({ workspace, email });
 
-  await sendMailRouteNotification({
+  // Same accurate-outcome treatment as /api/contact: the signup is stored
+  // first; the notification outcome is reported, not swallowed.
+  // `notification` reflects provider acceptance only — never delivery:
+  //   "accepted" | "failed" | "not_configured" (see lib/email-service.ts).
+  // This fallback path only runs when the GS_API binding is absent; when
+  // the binding is present the response above is gs-api's own.
+  const notificationResult = await sendMailRouteNotification({
     route: resolveMailRoute(workspace, "subscribe"),
     subject: `${workspace} newsletter signup`,
     name: "",
@@ -62,12 +68,32 @@ export async function POST(request: NextRequest) {
     formType: "subscribe",
   }).catch(() => null);
 
+  const notification = notificationResult?.success
+    ? "accepted"
+    : notificationResult?.reason === "not_configured"
+      ? "not_configured"
+      : "failed";
+
+  if (notification !== "accepted") {
+    console.error("Newsletter signup stored but notification not sent.", {
+      signupId: result.row.id,
+      workspace,
+      email,
+      notification,
+      detail: notificationResult?.error ?? "notification send threw",
+    });
+  }
+
   return Response.json({
     ok: true,
-    message: "Subscription saved. Check your inbox for updates.",
+    message:
+      notification === "accepted"
+        ? "Subscription saved. Check your inbox for updates."
+        : "Subscription saved. The notification email could not be sent, but your signup is on file.",
     workspace,
     route: result.route,
     storage: result.source,
+    notification,
   });
 }
 
