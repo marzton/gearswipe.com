@@ -17,6 +17,18 @@ compatibility_date = "2025-08-08"
 # 2025-09-15, where it becomes redundant.
 compatibility_flags = ["nodejs_compat", "enable_nodejs_process_v2"]
 
+# Admin/operator auth (Cloudflare Access). Non-secret configuration:
+# the audience tag identifies the "GearSwipe Admin" Access application
+# (gearswipe.com/admin and gearswipe.com/admin/*); the team domain is the
+# account's public Access domain; the email list is the operator allowlist
+# the app checks after it verifies the Access JWT (lib/operator-auth.ts).
+# Without these bindings the allowlist is empty and every operator —
+# including the owner — is bounced to /access-denied.
+[vars]
+CLOUDFLARE_ACCESS_AUDIENCE = "c3535a0ea385a15a3e5c740856d5cb5d8ff8b40963f45ad05e4c3a988f6a4b9e"
+CLOUDFLARE_ACCESS_TEAM_DOMAIN = "goldshore.cloudflareaccess.com"
+GEARSWIPE_ADMIN_EMAILS = "marstonr6@gmail.com,goldshorelabs@gmail.com,admin@goldshore.ai,admin@goldshore.org"
+
 # Canonical production catalog/job store. The live Worker currently lacks this
 # binding even though `db/index.ts` fails closed when DB is unavailable.
 [[d1_databases]]
