@@ -128,7 +128,7 @@ export async function verifyStagedCatalog({ url, published, draft, title, oldTit
   if (![published, draft].every((value) => typeof value === "string" &&
       value.length <= 160 && handlePattern.test(value)) || published === draft ||
       typeof title !== "string" || !title.trim() || title.length > 250 ||
-      (oldTitle && (typeof oldTitle !== "string" || oldTitle.trim() === title.trim()))) {
+      (oldTitle && (typeof oldTitle !== "string" || normalizeLabel(oldTitle) === normalizeLabel(title))) {
     throw new Error("Use two distinct fixture handles and an expected title.");
   }
   const h = { ...headers, accept: "text/html", "cache-control": "no-cache" };
