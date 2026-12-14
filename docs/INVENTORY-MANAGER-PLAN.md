@@ -125,10 +125,10 @@ across providers flagged for operator merge decision.
   keep their approved values until the operator accepts the change.
 - Freshness window: availability older than 7 days makes the record stale
   for purchasing decisions (the derived dimension in §4; display-only data
-  may persist). A re-pull refreshes `retrieved_at` /
-  `availability_checked_at` and recomputes staleness — that metadata
-  refresh is the one change an otherwise-identical re-import is allowed to
-  make, and it never touches lifecycle state, commercials, or GearSwipe
+  For unchanged rows (and in-place updates to unapproved rows), a re-pull refreshes `retrieved_at` /
+  `availability_checked_at` and recomputes staleness. For changed acted-on records, keep the last
+  accepted `availability_checked_at` until the diff proposal is accepted; this metadata refresh is
+  the one change an otherwise-identical re-import is allowed to make, and it never touches lifecycle state, commercials, or GearSwipe fields.
   fields (see the Phase 0 idempotence test).
 
 ## 7. Push to Medusa
