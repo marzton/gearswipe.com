@@ -81,7 +81,7 @@ states. Do not mark a later state complete on evidence from an earlier one.
    cannot reserve the same key and a timed-out session cannot strand inventory.
 3. Redirect to Stripe Checkout. Returning to the success page is not proof of
    payment. Current Stripe path: `POST /api/stripe/webhook` and Checkout session
-   events `completed`, `async_payment_succeeded`, `async_payment_failed`,
+   events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
    and `expired`. Configure them on the sandbox endpoint and give each
    environment its own secrets. Verify raw signed body before side effects.
 4. Before fulfillment, match order, session, expected amount/currency and payment
