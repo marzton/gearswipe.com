@@ -73,7 +73,10 @@ separate, derived dimension that can apply to a record in any state: a
 record is stale for purchasing decisions when its `availability_checked_at`
 is older than the freshness window (§6). Staleness never changes the
 lifecycle state by itself, and a re-pull that refreshes availability clears
-it automatically; a record can be both `approved` and stale at once, and
+it automatically — with one exception: for a changed acted-on record, a
+re-pull does not refresh `availability_checked_at` until the operator
+accepts the diff proposal, so the record stays stale (fails closed) in the
+meantime (§6). A record can be both `approved` and stale at once, and
 the two facts are displayed independently.
 
 - **imported:** adapter output, unexamined. Invisible everywhere else.
@@ -125,11 +128,16 @@ across providers flagged for operator merge decision.
   keep their approved values until the operator accepts the change.
 - Freshness window: availability older than 7 days makes the record stale
   for purchasing decisions (the derived dimension in §4; display-only data
-  For unchanged rows (and in-place updates to unapproved rows), a re-pull refreshes `retrieved_at` /
-  `availability_checked_at` and recomputes staleness. For changed acted-on records, keep the last
-  accepted `availability_checked_at` until the diff proposal is accepted; this metadata refresh is
-  the one change an otherwise-identical re-import is allowed to make, and it never touches lifecycle state, commercials, or GearSwipe fields.
-  fields (see the Phase 0 idempotence test).
+  fields are exempt from the purchasing block).
+- Metadata refresh on re-pull: for unchanged rows (and in-place updates to
+  unapproved rows), a re-pull refreshes `retrieved_at` /
+  `availability_checked_at` and recomputes staleness. For changed acted-on
+  records, keep the last accepted `availability_checked_at` until the diff
+  proposal is accepted — the record fails closed and stays stale for
+  purchasing in the meantime (the §4 exception). This metadata refresh is
+  the one change an otherwise-identical re-import is allowed to make, and
+  it never touches lifecycle state, commercials, or GearSwipe fields (see
+  the Phase 0 idempotence test in §9).
 
 ## 7. Push to Medusa
 
@@ -179,6 +187,15 @@ this spec is approval of Phase 0's scope only.
      (c) leave the rejected record `rejected` — a changed supplier row
      never revives a rejected item and never overwrites an approved value.
      Genuinely new rows still enter as `imported`.
+  4. **Changed-record freshness carve-out test:** with an `approved` record
+     pre-seeded near the freshness boundary, importing a feed in which that
+     row's source values changed must (a) leave the record's
+     `availability_checked_at` at its last accepted value — no refresh —
+     (b) keep the record stale for purchasing decisions once the window
+     passes, and (c) refresh `availability_checked_at` and clear staleness
+     only after the operator accepts the diff proposal. The same re-import
+     applied to an unchanged approved row refreshes
+     `availability_checked_at` normally (test 2).
 - **Phase 1 — Review queue UI.** Queue + detail + approve/reject +
   eligibility fields. *Acceptance:* an operator can take one Petra record
   from `imported` to `approved` end to end, with provenance visible
