@@ -13,7 +13,7 @@ Medusa is a downstream target, never the source of truth.
 Companion docs: `docs/ESTORE-BUILD-GUIDE.md` (commerce rules — MAP floor, no
 live quantities before supply is confirmed), `docs/SHOP-UX-PLAN.md`
 (storefront, on main), `docs/COMMERCE-INTEGRATION-SPEC.md` (integration
-contracts — lands on main with PR #257; until then it lives on that branch).
+contracts, merged on main via PR #257).
 
 ---
 
