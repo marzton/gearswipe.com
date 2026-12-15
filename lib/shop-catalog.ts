@@ -1,3 +1,4 @@
+import { inventoryImagePath } from "./inventory-images.ts";
 import type { D1Like } from "./license-pool.ts";
 import { storeProducts, type StoreProduct } from "./store-catalog.ts";
 
@@ -22,7 +23,7 @@ import { storeProducts, type StoreProduct } from "./store-catalog.ts";
  */
 
 export const LISTED_INVENTORY_SQL = `SELECT gs_id, gs_title, source_title, gs_description, category,
-       approved_selling_price_cents, external_purchase_url
+       approved_selling_price_cents, external_purchase_url, source_url
   FROM inventory_records
  WHERE state = 'listed'
    AND dropship_eligible = 'confirmed'
@@ -40,6 +41,8 @@ export type ListedInventoryRow = {
   category: string | null;
   approved_selling_price_cents: number;
   external_purchase_url: string | null;
+  /** The supplier's image URL (Petra feed "IMAGE URL"). */
+  source_url?: string | null;
 };
 
 const priceFormatter = new Intl.NumberFormat("en-US", {
@@ -64,6 +67,7 @@ function isAmazonHost(url: string): boolean {
 
 export function listedRowToStoreProduct(row: ListedInventoryRow): StoreProduct {
   const externalPurchaseUrl = safePurchaseUrl(row.external_purchase_url);
+  const imageUrl = inventoryImagePath(row.gs_id, row.source_url ?? null);
   return {
     id: row.gs_id,
     name: (row.gs_title ?? "").trim() || row.source_title,
@@ -76,6 +80,7 @@ export function listedRowToStoreProduct(row: ListedInventoryRow): StoreProduct {
     actionType: "external",
     badge: "Dropship",
     ...(externalPurchaseUrl ? { externalPurchaseUrl } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
   };
 }
 
