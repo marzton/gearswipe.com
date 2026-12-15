@@ -63,6 +63,9 @@ export const inventoryRecords = sqliteTable(
     category: text("category"),
     approvedSellingPriceCents: integer("approved_selling_price_cents"),
     medusaProductId: text("medusa_product_id"),
+    // Operator-set purchase URL shown on /shop once the record is listed
+    // (migration 0012). Nullable: no URL means "Not yet available".
+    externalPurchaseUrl: text("external_purchase_url"),
 
     // Lifecycle. Staleness is NOT a state; it is derived from
     // availabilityCheckedAt (see lib/inventory/lifecycle.ts).

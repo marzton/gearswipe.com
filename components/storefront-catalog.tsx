@@ -25,7 +25,7 @@ export function StorefrontCatalog({
   showCartSummary = true,
   products = storeProducts,
 }: StorefrontCatalogProps) {
-  const [activeCategory, setActiveCategory] = useState<(typeof storeCategoryOrder)[number]>("All");
+  const [activeCategory, setActiveCategory] = useState<string>("All");
   const [cartCount, setCartCount] = useState(0);
   const [soldOut, setSoldOut] = useState<ReadonlySet<string>>(new Set());
   // Stripe key-delivery products stay hidden until the live key pool
@@ -112,9 +112,15 @@ export function StorefrontCatalog({
     [products, inStock, soldOut],
   );
 
+  // Static categories keep their curated order; categories that only come
+  // from listed inventory follow in first-seen order.
   const categories = useMemo(() => {
-    const allowed = new Set(listedProducts.map((product) => product.category));
-    return storeCategoryOrder.filter((category) => category === "All" || allowed.has(category));
+    const present = [...new Set(listedProducts.map((product) => product.category))];
+    const curated = storeCategoryOrder.filter(
+      (category) => category === "All" || present.includes(category),
+    );
+    const extra = present.filter((category) => !curated.includes(category));
+    return [...curated, ...extra];
   }, [listedProducts]);
 
   const filteredProducts = useMemo(() => {

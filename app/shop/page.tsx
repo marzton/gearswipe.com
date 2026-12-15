@@ -2,7 +2,9 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { ContactForm, SubscribeForm } from "../../components/mail-forms";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
-import { storeProducts } from "../../lib/store-catalog";
+import { getRuntimeEnv } from "../../db";
+import type { D1Like } from "../../lib/license-pool";
+import { loadShopProducts } from "../../lib/shop-catalog";
 import { fetchMedusaProducts, medusaPilotConfig } from "../../lib/medusa-catalog";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +43,10 @@ export default async function ShopPage({ searchParams }: {
   } catch {
     return <main className="p-6"><h1>Catalog temporarily unavailable</h1><p>Please try again later.</p></main>;
   }
+  // Static catalog plus operator-listed inventory; falls back to the static
+  // catalog alone if the database lookup fails.
+  const products = await loadShopProducts(getRuntimeEnv()?.DB as unknown as D1Like | undefined);
+
   return (
     <main className="min-h-screen bg-[#fbfbf8] text-gs-ink">
       <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
@@ -80,7 +86,7 @@ export default async function ShopPage({ searchParams }: {
           eyebrow="Store inventory"
           title="Shop by category."
           description="Pick fixed-price items, keep custom builds in the quote lane, and move straight to checkout when you’re ready."
-          products={storeProducts}
+          products={products}
         />
 
         <section id="contact" className="border-t border-gs-hairline py-8">
