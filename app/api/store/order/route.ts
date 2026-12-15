@@ -1,5 +1,6 @@
 import { getRuntimeEnv } from "@/db";
 import { getDropshipOrderBySessionId } from "@/lib/dropship-checkout";
+import { normalizeCarrier, orderNumber, trackingUrlFor } from "@/lib/dropship-notifications";
 import {
   getLicenseKeyById,
   getOrderByStripeSessionId,
@@ -31,13 +32,30 @@ export async function GET(request: Request) {
 
   const order = await getOrderByStripeSessionId(db, sessionId);
   if (!order) {
-    const dropship = await getDropshipOrderBySessionId(db, sessionId).catch(() => null);
+    const dropship = (await getDropshipOrderBySessionId(db, sessionId).catch(() => null)) as
+      | (Awaited<ReturnType<typeof getDropshipOrderBySessionId>> & {
+          tracking_carrier?: string | null;
+          tracking_ref?: string | null;
+          livemode?: number | null;
+        })
+      | null;
     if (dropship) {
+      const carrier = dropship.tracking_carrier ? normalizeCarrier(dropship.tracking_carrier) : null;
       return Response.json({
         ok: true,
         order: {
           id: dropship.id,
+          number: orderNumber(dropship),
           kind: "dropship",
+          testMode: dropship.livemode !== 1,
+          tracking:
+            dropship.status === "shipped" && dropship.tracking_ref
+              ? {
+                  carrier: carrier ?? "other",
+                  number: dropship.tracking_ref,
+                  url: carrier ? trackingUrlFor(carrier, dropship.tracking_ref) : null,
+                }
+              : null,
           productId: dropship.gs_id,
           productName: dropship.product_name,
           amountCents: dropship.amount_cents,

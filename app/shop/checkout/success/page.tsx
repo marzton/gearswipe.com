@@ -10,6 +10,9 @@ type OrderState =
   | {
       phase: "ready";
       kind: "license" | "dropship";
+      number?: string;
+      testMode?: boolean;
+      tracking?: { carrier: string; number: string; url: string | null } | null;
       productName: string;
       amountCents: number;
       status: string;
@@ -37,6 +40,9 @@ export default function CheckoutSuccessPage() {
           const data = (await response.json()) as {
             order: {
               kind?: "license" | "dropship";
+              number?: string;
+              testMode?: boolean;
+              tracking?: { carrier: string; number: string; url: string | null } | null;
               productName: string;
               amountCents: number;
               status: string;
@@ -53,6 +59,9 @@ export default function CheckoutSuccessPage() {
             setState({
               phase: "ready",
               kind,
+              number: data.order.number,
+              testMode: data.order.testMode,
+              tracking: data.order.tracking ?? null,
               productName: data.order.productName,
               amountCents: data.order.amountCents,
               status: data.order.status,
@@ -63,6 +72,9 @@ export default function CheckoutSuccessPage() {
           setState({
             phase: "ready",
             kind,
+            number: data.order.number,
+            testMode: data.order.testMode,
+            tracking: data.order.tracking ?? null,
             productName: data.order.productName,
             amountCents: data.order.amountCents,
             status: data.order.status,
@@ -110,12 +122,38 @@ export default function CheckoutSuccessPage() {
               </span>
             </div>
 
+            {state.kind === "dropship" && state.testMode ? (
+              <p className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm text-[#111111]">
+                Test order: no money was charged.
+              </p>
+            ) : null}
+
+            {state.kind === "dropship" && state.number ? (
+              <p className="text-sm text-[#5f5f59]">
+                Order number <span className="font-medium text-[#111111]">{state.number}</span>. A
+                receipt is on its way to your email.
+              </p>
+            ) : null}
+
+            {state.kind === "dropship" && state.tracking ? (
+              <p className="text-sm leading-7 text-[#5f5f59]">
+                Tracking ({state.tracking.carrier.toUpperCase()}):{" "}
+                {state.tracking.url ? (
+                  <a href={state.tracking.url} target="_blank" rel="noreferrer" className="font-medium text-[#111111] underline">
+                    {state.tracking.number}
+                  </a>
+                ) : (
+                  <span className="font-medium text-[#111111]">{state.tracking.number}</span>
+                )}
+              </p>
+            ) : null}
+
             {state.kind === "dropship" ? (
               <p className="text-sm leading-7 text-[#5f5f59]">
                 {state.status === "pending"
                   ? "We're confirming your payment. Refresh this page in a few seconds."
                   : state.status === "shipped"
-                    ? "Your order has shipped. Tracking is in your email."
+                    ? "Your order has shipped."
                     : state.status === "expired" || state.status === "cancelled" || state.status === "refunded"
                       ? "This checkout didn't complete. If you were charged, contact us with your Stripe receipt."
                       : "Your order is confirmed. It ships directly from our supplier's warehouse, and we'll email you tracking once it's on the way."}

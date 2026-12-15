@@ -400,6 +400,7 @@ export async function recordPaidDropshipSession(
   db: D1Like,
   session: DropshipWebhookSession,
   now: number = Date.now(),
+  livemode = false,
 ): Promise<DropshipWebhookResult> {
   const order = await resolveDropshipOrder(db, session);
   if (!order) return { status: "order_not_found" };
@@ -420,7 +421,7 @@ export async function recordPaidDropshipSession(
       `UPDATE gearswipe_dropship_orders
           SET status = 'paid', paid_at = ?, updated_at = ?,
               buyer_email = ?, buyer_name = ?, shipping_json = ?,
-              stripe_payment_intent = ?
+              stripe_payment_intent = ?, livemode = ?
         WHERE id = ? AND status IN ('pending', 'expired')`,
     )
     .bind(
@@ -430,6 +431,7 @@ export async function recordPaidDropshipSession(
       shipping?.name ?? session.customer_details?.name ?? null,
       shipping ? JSON.stringify({ name: shipping.name ?? null, address: shipping.address ?? null, phone }) : null,
       paymentIntent,
+      livemode ? 1 : 0,
       order.id,
     )
     .run();

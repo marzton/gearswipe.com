@@ -1,14 +1,13 @@
 import { getRuntimeEnv } from "@/db";
 import {
   expireDropshipSession,
-  formatDropshipOrderNotice,
   isDropshipSession,
   recordPaidDropshipSession,
   type DropshipWebhookSession,
 } from "@/lib/dropship-checkout";
-import { sendMailRouteNotification } from "@/lib/email-service";
+import { createResendMailSender, dropshipMailOptions } from "@/lib/dropship-mailer";
+import { sendBuyerConfirmation, sendOperatorOrderNotice } from "@/lib/dropship-notifications";
 import type { D1Like } from "@/lib/license-pool";
-import { resolveMailRoute } from "@/lib/mail-routing";
 import {
   createStripeClient,
   expireOrderForUnpaidSession,
@@ -81,7 +80,13 @@ export async function POST(request: Request) {
   // Dropship orders (lib/dropship-checkout.ts) carry their own metadata
   // key and never touch the license key pool.
   if (isDropshipSession(session as DropshipWebhookSession)) {
-    return handleDropshipEvent(db, event.type, session as DropshipWebhookSession);
+    return handleDropshipEvent(
+      db,
+      event.type,
+      session as DropshipWebhookSession,
+      event.livemode === true,
+      new URL(request.url).origin,
+    );
   }
 
   if (
@@ -115,6 +120,8 @@ async function handleDropshipEvent(
   db: D1Like,
   type: string,
   session: DropshipWebhookSession,
+  livemode: boolean,
+  origin: string,
 ): Promise<Response> {
   if (type === "checkout.session.async_payment_failed" || type === "checkout.session.expired") {
     const result = await expireDropshipSession(db, session);
@@ -124,28 +131,27 @@ async function handleDropshipEvent(
     return Response.json({ ok: true, received: true, ignored: type });
   }
 
-  const result = await recordPaidDropshipSession(db, session);
+  const result = await recordPaidDropshipSession(db, session, Date.now(), livemode);
   if (result.status === "order_not_found") {
     console.warn("Stripe webhook for unknown dropship session:", session.id);
     return Response.json({ ok: true, received: true, dropship: "order_not_found" });
   }
-  if (result.status === "paid" && result.firstTime) {
-    // Tell the operator once, so the supplier order can be placed. A
-    // failed notice never fails the webhook: the order row is the record.
-    try {
-      await sendMailRouteNotification({
-        route: resolveMailRoute("Gearswipe", "support"),
-        subject: `Dropship order to place: ${result.order.product_name}`,
-        name: result.order.buyer_name ?? "",
-        email: result.order.buyer_email ?? "",
-        message: formatDropshipOrderNotice(result.order),
-        formType: "support",
-      });
-    } catch (error) {
-      console.error("Dropship order notice failed:", result.order.id, error);
-    }
+  if (result.status !== "paid") {
+    return Response.json({ ok: true, received: true, dropship: result.status });
   }
-  return Response.json({ ok: true, received: true, dropship: result.status });
+
+  // Each email goes out once (claimed per column); a repeat webhook after a
+  // failed send retries it. A mail failure never fails the webhook: the
+  // order row is the record and the owner can resend from the orders page.
+  const send = createResendMailSender();
+  const mail = dropshipMailOptions(origin);
+  const owner = await sendOperatorOrderNotice(db, result.order, send, {
+    adminOrdersUrl: `${origin}/admin/orders`,
+  }).catch(() => "failed" as const);
+  const buyer = await sendBuyerConfirmation(db, result.order, send, mail).catch(
+    () => "failed" as const,
+  );
+  return Response.json({ ok: true, received: true, dropship: "paid", email: { owner, buyer } });
 }
 
 export async function GET() {
