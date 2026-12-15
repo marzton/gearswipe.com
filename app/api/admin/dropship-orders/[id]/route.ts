@@ -16,6 +16,7 @@ import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
 import {
   assertTestModeSecretKey,
   createStripeClient,
+  isStripeLiveModeEnabled,
   getStripeEnv,
   StripeCheckoutError,
 } from "@/lib/stripe-checkout";
@@ -29,13 +30,13 @@ function getOrdersDb(): D1Like | null {
 }
 
 /**
- * The shared test-mode client plus refunds. createStripeClient() rejects a
- * missing or live key first; the refund call uses the same test key.
+ * The shared client plus refunds. createStripeClient() rejects a missing key,
+ * and a live key unless STRIPE_LIVE_MODE is on; the refund uses the same key.
  */
 function createRefundClient(): StripeRefundClient {
   const base = createStripeClient();
   const secretKey = getStripeEnv().STRIPE_SECRET_KEY ?? "";
-  assertTestModeSecretKey(secretKey);
+  assertTestModeSecretKey(secretKey, { allowLive: isStripeLiveModeEnabled() });
   const stripe = new Stripe(secretKey, { httpClient: Stripe.createFetchHttpClient() });
   return {
     ...base,
@@ -129,7 +130,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         console.error("Stripe client unavailable for dropship refund:", error);
         const message =
           error instanceof StripeCheckoutError && error.code === "live_key_rejected"
-            ? "Refunds here run in Stripe test mode only, and the configured key isn't a test key."
+            ? "The configured Stripe key isn't allowed while live mode is off, so the refund wasn't made."
             : "Stripe isn't configured, so the refund wasn't made. Nothing changed.";
         return Response.json({ ok: false, code: "stripe_unavailable", message }, { status: 503 });
       }

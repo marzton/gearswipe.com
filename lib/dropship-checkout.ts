@@ -16,8 +16,8 @@ import type { StripeClientLike } from "./stripe-checkout.ts";
  * - OFF unless DROPSHIP_CHECKOUT_ENABLED is "1". With it off, listed items
  *   keep rendering as "Not yet available" and the API answers 503.
  * - The Stripe client is the shared one from stripe-checkout.ts, which
- *   rejects live keys: this lane is test mode only until Robert's
- *   go-live decision.
+ *   rejects live keys unless STRIPE_LIVE_MODE is "1" (Robert's go-live
+ *   switch).
  * - Only a record that passes every /shop listing gate (listed, dropship
  *   confirmed, approved price at or above MAP, stock on hand) and has no
  *   external purchase link can be bought here.

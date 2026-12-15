@@ -24,6 +24,7 @@ import {
   expireOrderForUnpaidSession,
   fulfillCheckoutSession,
   isStripeCheckoutProduct,
+  isStripeLiveModeEnabled,
   StripeCheckoutError,
   verifyWebhookEvent,
 } from "../lib/stripe-checkout.ts";
@@ -104,6 +105,26 @@ test("live Stripe keys are rejected; test keys pass", () => {
   );
   assert.doesNotThrow(() => assertTestModeSecretKey("sk_test_123"));
   assert.doesNotThrow(() => assertTestModeSecretKey("rk_test_123"));
+});
+
+test("live keys pass only when live mode is switched on", () => {
+  assert.doesNotThrow(() => assertTestModeSecretKey("sk_live_123", { allowLive: true }));
+  assert.doesNotThrow(() => assertTestModeSecretKey("rk_live_123", { allowLive: true }));
+  assert.doesNotThrow(() => assertTestModeSecretKey("sk_test_123", { allowLive: true }));
+  assert.throws(() => assertTestModeSecretKey("sk_live_123", { allowLive: false }));
+  assert.throws(() => assertTestModeSecretKey("pk_live_123", { allowLive: true }));
+  const previous = process.env.STRIPE_LIVE_MODE;
+  try {
+    process.env.STRIPE_LIVE_MODE = "true";
+    assert.equal(isStripeLiveModeEnabled(), false);
+    process.env.STRIPE_LIVE_MODE = "1";
+    assert.equal(isStripeLiveModeEnabled(), true);
+    delete process.env.STRIPE_LIVE_MODE;
+    assert.equal(isStripeLiveModeEnabled(), false);
+  } finally {
+    if (previous === undefined) delete process.env.STRIPE_LIVE_MODE;
+    else process.env.STRIPE_LIVE_MODE = previous;
+  }
 });
 
 test("key insert dedupes and counts availability per product", async () => {
