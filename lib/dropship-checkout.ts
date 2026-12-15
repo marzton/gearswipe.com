@@ -136,8 +136,9 @@ export async function findDropshipProduct(
 }
 
 /**
- * Insert a pending order only while open orders for this record stay
- * below the supplier's stock on hand. One statement, so two buyers can't
+ * Insert a pending order only while sold or held units for this record
+ * stay below the supplier's stock on hand. Shipped orders still count:
+ * qty_on_hand is a feed snapshot and isn't decremented when a unit ships. One statement, so two buyers can't
  * both take the last unit. Returns null when nothing is left to sell.
  */
 export async function reserveDropshipOrder(
@@ -155,7 +156,7 @@ export async function reserveDropshipOrder(
        SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?
         WHERE (SELECT COUNT(*) FROM gearswipe_dropship_orders
                 WHERE gs_id = ?
-                  AND (status IN ('paid', 'ordered_with_supplier')
+                  AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
                        OR (status = 'pending' AND created_at > ?))) < ?`,
     )
     .bind(

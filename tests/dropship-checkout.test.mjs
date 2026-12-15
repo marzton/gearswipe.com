@@ -338,3 +338,32 @@ test("session params never take a price from anywhere but the record", () => {
   assert.equal(params.line_items[0].price_data.unit_amount, 12345);
   assert.equal(params.line_items[0].price_data.product_data.description, undefined);
 });
+
+test("a shipped order still holds its unit against the stock snapshot", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite, { qty_on_hand: 1 });
+  const stripe = fakeStripe();
+  const { order } = await createDropshipCheckoutSession({
+    db,
+    stripe,
+    gsId: row.gs_id,
+    origin: "https://x",
+    now: NOW,
+  });
+  await recordPaidDropshipSession(
+    db,
+    { id: "cs_test_1", payment_status: "paid", metadata: { gearswipe_dropship_order_id: order.id } },
+    NOW,
+  );
+  sqlite.prepare("UPDATE gearswipe_dropship_orders SET status = 'shipped' WHERE id = ?").run(order.id);
+  await assert.rejects(
+    createDropshipCheckoutSession({
+      db,
+      stripe,
+      gsId: row.gs_id,
+      origin: "https://x",
+      now: NOW + (DROPSHIP_RESERVATION_TTL_MINUTES + 1) * 60 * 1000,
+    }),
+    (error) => error instanceof DropshipCheckoutError && error.code === "sold_out",
+  );
+});
