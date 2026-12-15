@@ -1,4 +1,4 @@
-export type StoreProductAction = "buy" | "quote" | "external";
+export type StoreProductAction = "buy" | "quote" | "external" | "dropship";
 
 export type StoreProductSpec = {
   label: string;

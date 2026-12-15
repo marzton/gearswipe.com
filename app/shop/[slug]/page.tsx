@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DropshipBuyButton } from "../../../components/dropship-buy-button";
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
 import { findShopProduct } from "../../../lib/shop-catalog";
@@ -82,7 +83,7 @@ export default async function ShopProductPage({
               <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
                 {product.actionType === "quote"
                   ? "Pricing"
-                  : product.actionType === "external"
+                  : product.actionType === "external" || product.actionType === "dropship"
                     ? "Price"
                     : "From"}
               </p>
@@ -104,6 +105,8 @@ export default async function ShopProductPage({
                   Not yet available
                 </span>
               )
+            ) : product.actionType === "dropship" ? (
+              <DropshipBuyButton productId={product.id} label={product.actionLabel} />
             ) : product.actionType === "quote" ? (
               <Link
                 href="/build/custom-pc"

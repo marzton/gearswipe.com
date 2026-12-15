@@ -9,6 +9,7 @@ type OrderState =
   | { phase: "error"; message: string }
   | {
       phase: "ready";
+      kind: "license" | "dropship";
       productName: string;
       amountCents: number;
       status: string;
@@ -35,6 +36,7 @@ export default function CheckoutSuccessPage() {
         if (response?.ok) {
           const data = (await response.json()) as {
             order: {
+              kind?: "license" | "dropship";
               productName: string;
               amountCents: number;
               status: string;
@@ -42,9 +44,15 @@ export default function CheckoutSuccessPage() {
             };
           };
           if (cancelled) return;
-          if (data.order.status === "fulfilled" || data.order.status === "fulfillment_failed") {
+          const kind = data.order.kind === "dropship" ? "dropship" : "license";
+          const settled =
+            kind === "dropship"
+              ? data.order.status !== "pending"
+              : data.order.status === "fulfilled" || data.order.status === "fulfillment_failed";
+          if (settled) {
             setState({
               phase: "ready",
+              kind,
               productName: data.order.productName,
               amountCents: data.order.amountCents,
               status: data.order.status,
@@ -54,6 +62,7 @@ export default function CheckoutSuccessPage() {
           }
           setState({
             phase: "ready",
+            kind,
             productName: data.order.productName,
             amountCents: data.order.amountCents,
             status: data.order.status,
@@ -101,7 +110,19 @@ export default function CheckoutSuccessPage() {
               </span>
             </div>
 
-            {state.status === "fulfilled" && state.licenseKey ? (
+            {state.kind === "dropship" ? (
+              <p className="text-sm leading-7 text-[#5f5f59]">
+                {state.status === "pending"
+                  ? "We're confirming your payment. Refresh this page in a few seconds."
+                  : state.status === "shipped"
+                    ? "Your order has shipped. Tracking is in your email."
+                    : state.status === "expired" || state.status === "cancelled" || state.status === "refunded"
+                      ? "This checkout didn't complete. If you were charged, contact us with your Stripe receipt."
+                      : "Your order is confirmed. It ships directly from our supplier's warehouse, and we'll email you tracking once it's on the way."}
+              </p>
+            ) : null}
+
+            {state.kind === "license" && state.status === "fulfilled" && state.licenseKey ? (
               <>
                 <p className="text-sm leading-7 text-[#5f5f59]">
                   Your license key is ready. Save it somewhere safe — this page is
@@ -113,7 +134,7 @@ export default function CheckoutSuccessPage() {
               </>
             ) : null}
 
-            {state.status === "fulfillment_failed" ? (
+            {state.kind === "license" && state.status === "fulfillment_failed" ? (
               <p className="text-sm leading-7 text-[#5f5f59]">
                 Your payment went through but delivery needs a human touch. We
                 have your order flagged — contact us with your Stripe receipt
@@ -121,7 +142,7 @@ export default function CheckoutSuccessPage() {
               </p>
             ) : null}
 
-            {state.status !== "fulfilled" && state.status !== "fulfillment_failed" ? (
+            {state.kind === "license" && state.status !== "fulfilled" && state.status !== "fulfillment_failed" ? (
               <p className="text-sm leading-7 text-[#5f5f59]">
                 Your payment is confirmed and your key is being prepared. Refresh
                 this page in a few seconds.

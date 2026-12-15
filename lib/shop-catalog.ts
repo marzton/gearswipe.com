@@ -1,3 +1,4 @@
+import { isDropshipCheckoutEnabled } from "./dropship-checkout.ts";
 import { inventoryImagePath } from "./inventory-images.ts";
 import type { D1Like } from "./license-pool.ts";
 import { storeProducts, type StoreProduct } from "./store-catalog.ts";
@@ -14,9 +15,11 @@ import { storeProducts, type StoreProduct } from "./store-catalog.ts";
  * - an operator-approved selling price, never below MAP
  * - stock on hand greater than zero
  *
- * Listed records render as external-purchase products. Without an https
- * `external_purchase_url` they show "Not yet available" and cannot be
- * bought; external products are never carted or sent to GearSwipe checkout.
+ * Listed records with an https `external_purchase_url` render as
+ * external-purchase products. Without one they show "Not yet available",
+ * unless DROPSHIP_CHECKOUT_ENABLED is "1": then they sell through the
+ * dropship Stripe Checkout (lib/dropship-checkout.ts), which re-checks
+ * every gate server side. Neither kind is ever carted.
  *
  * Any database problem (no binding, tables not migrated yet) falls back to
  * the static catalog, so /shop never goes down because of this lookup.
@@ -65,9 +68,18 @@ function isAmazonHost(url: string): boolean {
   return host === "amazon.com" || host.endsWith(".amazon.com");
 }
 
-export function listedRowToStoreProduct(row: ListedInventoryRow): StoreProduct {
+export type ListedProductOptions = {
+  /** DROPSHIP_CHECKOUT_ENABLED: items with no external link sell through GearSwipe checkout. */
+  dropshipCheckout?: boolean;
+};
+
+export function listedRowToStoreProduct(
+  row: ListedInventoryRow,
+  options: ListedProductOptions = {},
+): StoreProduct {
   const externalPurchaseUrl = safePurchaseUrl(row.external_purchase_url);
   const imageUrl = inventoryImagePath(row.gs_id, row.source_url ?? null);
+  const sellsHere = !externalPurchaseUrl && options.dropshipCheckout === true;
   return {
     id: row.gs_id,
     name: (row.gs_title ?? "").trim() || row.source_title,
@@ -75,9 +87,12 @@ export function listedRowToStoreProduct(row: ListedInventoryRow): StoreProduct {
     priceLabel: priceFormatter.format(row.approved_selling_price_cents / 100),
     priceCents: row.approved_selling_price_cents,
     description: (row.gs_description ?? "").trim(),
-    actionLabel:
-      externalPurchaseUrl && isAmazonHost(externalPurchaseUrl) ? "Buy on Amazon" : "Buy",
-    actionType: "external",
+    actionLabel: sellsHere
+      ? "Buy now"
+      : externalPurchaseUrl && isAmazonHost(externalPurchaseUrl)
+        ? "Buy on Amazon"
+        : "Buy",
+    actionType: sellsHere ? "dropship" : "external",
     badge: "Dropship",
     ...(externalPurchaseUrl ? { externalPurchaseUrl } : {}),
     ...(imageUrl ? { imageUrl } : {}),
@@ -86,6 +101,7 @@ export function listedRowToStoreProduct(row: ListedInventoryRow): StoreProduct {
 
 export async function loadListedInventoryProducts(
   db: D1Like | undefined,
+  options: ListedProductOptions = { dropshipCheckout: isDropshipCheckoutEnabled() },
 ): Promise<StoreProduct[]> {
   if (!db) return [];
   try {
@@ -93,7 +109,7 @@ export async function loadListedInventoryProducts(
     const staticIds = new Set(storeProducts.map((product) => product.id));
     return results
       .filter((row) => !staticIds.has(row.gs_id))
-      .map(listedRowToStoreProduct);
+      .map((row) => listedRowToStoreProduct(row, options));
   } catch (error) {
     console.error("Listed inventory lookup failed; showing the static catalog only.", error);
     return [];

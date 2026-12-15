@@ -1,4 +1,5 @@
 import { getRuntimeEnv } from "@/db";
+import { getDropshipOrderBySessionId } from "@/lib/dropship-checkout";
 import {
   getLicenseKeyById,
   getOrderByStripeSessionId,
@@ -30,6 +31,21 @@ export async function GET(request: Request) {
 
   const order = await getOrderByStripeSessionId(db, sessionId);
   if (!order) {
+    const dropship = await getDropshipOrderBySessionId(db, sessionId).catch(() => null);
+    if (dropship) {
+      return Response.json({
+        ok: true,
+        order: {
+          id: dropship.id,
+          kind: "dropship",
+          productId: dropship.gs_id,
+          productName: dropship.product_name,
+          amountCents: dropship.amount_cents,
+          status: dropship.status,
+          licenseKey: null,
+        },
+      });
+    }
     return Response.json({ ok: false, message: "Order not found." }, { status: 404 });
   }
 
@@ -43,6 +59,7 @@ export async function GET(request: Request) {
     ok: true,
     order: {
       id: order.id,
+      kind: "license",
       productId: order.product_id,
       productName: product?.name ?? order.product_id,
       amountCents: order.amount_cents,

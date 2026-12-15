@@ -62,11 +62,11 @@ export function StorefrontCatalog({
     };
   }, [products]);
 
-  const buyNow = async (productId: string) => {
+  const buyNow = async (productId: string, endpoint = "/api/store/checkout") => {
     setBuying(productId);
     setBuyError(null);
     try {
-      const response = await fetch("/api/store/checkout", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ productId }),
@@ -199,7 +199,7 @@ export function StorefrontCatalog({
                   <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
                     {product.actionType === "quote"
                       ? "Pricing"
-                      : product.actionType === "external"
+                      : product.actionType === "external" || product.actionType === "dropship"
                         ? "Price"
                         : "From"}
                   </p>
@@ -220,6 +220,21 @@ export function StorefrontCatalog({
                     <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
                       Not yet available
                     </span>
+                  )
+                ) : product.actionType === "dropship" ? (
+                  soldOut.has(product.id) ? (
+                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+                      Sold out
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={buying === product.id}
+                      onClick={() => buyNow(product.id, "/api/store/dropship-checkout")}
+                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
+                    >
+                      {buying === product.id ? "Starting…" : product.actionLabel}
+                    </button>
                   )
                 ) : product.actionType === "quote" ? (
                   <Link
