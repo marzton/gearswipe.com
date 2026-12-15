@@ -90,7 +90,7 @@ export async function loadInventoryImage(input: {
   const { db, bucket, gsId } = input;
   const fetchImpl = input.fetchImpl ?? fetch;
   if (!GS_ID_PATTERN.test(gsId)) return { ok: false, status: 400, message: "Invalid product id." };
-  if (!db || !bucket) return { ok: false, status: 503, message: "Image storage is unavailable." };
+  if (!db) return { ok: false, status: 503, message: "Image storage is unavailable." };
 
   const row = await db
     .prepare(LISTED_IMAGE_SOURCE_SQL)
@@ -100,8 +100,10 @@ export async function loadInventoryImage(input: {
     return { ok: false, status: 404, message: "No image for this product." };
   }
 
+  // Without a bucket (the isolated preview Worker has none) the image is
+  // passed through from the supplier on every request, never stored.
   const key = inventoryImageKey(gsId);
-  const stored = await bucket.get(key);
+  const stored = bucket ? await bucket.get(key) : null;
   if (stored?.body) {
     return {
       ok: true,
@@ -130,6 +132,6 @@ export async function loadInventoryImage(input: {
     return { ok: false, status: 502, message: "Supplier image is empty or too large." };
   }
 
-  await bucket.put(key, bytes, { httpMetadata: { contentType } });
+  if (bucket) await bucket.put(key, bytes, { httpMetadata: { contentType } });
   return { ok: true, body: bytes, contentType, cached: false };
 }

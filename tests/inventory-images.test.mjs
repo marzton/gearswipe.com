@@ -144,11 +144,25 @@ test("non-image, failed, or oversized responses are not stored", async () => {
   }
 });
 
-test("bad ids and missing bindings fail closed", async () => {
+test("bad ids and a missing database fail closed", async () => {
   const { db } = createDb();
   assert.equal((await loadInventoryImage({ db, bucket: memoryBucket(), gsId: "../x" })).status, 400);
   assert.equal((await loadInventoryImage({ db: undefined, bucket: memoryBucket(), gsId: "inv_a" })).status, 503);
-  assert.equal((await loadInventoryImage({ db, bucket: undefined, gsId: "inv_a" })).status, 503);
+});
+
+test("without a bucket a listed image passes through from the supplier, uncached", async () => {
+  const { sqlite, db } = createDb();
+  insert(sqlite, "inv_a");
+  const calls = [];
+  const first = await loadInventoryImage({ db, bucket: undefined, gsId: "inv_a", fetchImpl: imageFetch(calls) });
+  assert.equal(first.ok, true);
+  assert.equal(first.cached, false);
+  const second = await loadInventoryImage({ db, bucket: undefined, gsId: "inv_a", fetchImpl: imageFetch(calls) });
+  assert.equal(second.ok, true);
+  assert.equal(calls.length, 2);
+  // Unlisted records still never reach the supplier.
+  assert.equal((await loadInventoryImage({ db, bucket: undefined, gsId: "inv_missing", fetchImpl: imageFetch(calls) })).status, 404);
+  assert.equal(calls.length, 2);
 });
 
 test("listed products point at the GearSwipe image route only for allowlisted sources", () => {
