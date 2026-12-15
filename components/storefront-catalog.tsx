@@ -28,6 +28,10 @@ export function StorefrontCatalog({
   const [activeCategory, setActiveCategory] = useState<(typeof storeCategoryOrder)[number]>("All");
   const [cartCount, setCartCount] = useState(0);
   const [soldOut, setSoldOut] = useState<ReadonlySet<string>>(new Set());
+  // Stripe key-delivery products stay hidden until the live key pool
+  // confirms at least one deliverable key, so an empty pool shows nothing
+  // rather than a "Sold out" card (Robert, Dec 15, 2026).
+  const [inStock, setInStock] = useState<ReadonlySet<string>>(new Set());
   const [buying, setBuying] = useState<string | null>(null);
   const [buyError, setBuyError] = useState<string | null>(null);
 
@@ -35,6 +39,7 @@ export function StorefrontCatalog({
     let cancelled = false;
     (async () => {
       const unavailable = new Set<string>();
+      const available = new Set<string>();
       await Promise.all(
         products
           .filter((product) => isStripeCheckoutProductId(product.id))
@@ -45,9 +50,12 @@ export function StorefrontCatalog({
             if (!response?.ok) return;
             const data = (await response.json()) as { available?: boolean | null };
             if (data.available === false) unavailable.add(product.id);
+            if (data.available === true) available.add(product.id);
           }),
       );
-      if (!cancelled && unavailable.size > 0) setSoldOut(unavailable);
+      if (cancelled) return;
+      if (unavailable.size > 0) setSoldOut(unavailable);
+      setInStock(available);
     })();
     return () => {
       cancelled = true;
@@ -92,15 +100,27 @@ export function StorefrontCatalog({
     };
   }, []);
 
+  // Stripe key-delivery products are listed only while the key pool has
+  // stock; once a checkout reports sold out they drop out again.
+  const listedProducts = useMemo(
+    () =>
+      products.filter(
+        (product) =>
+          !isStripeCheckoutProductId(product.id) ||
+          (inStock.has(product.id) && !soldOut.has(product.id)),
+      ),
+    [products, inStock, soldOut],
+  );
+
   const categories = useMemo(() => {
-    const allowed = new Set(products.map((product) => product.category));
+    const allowed = new Set(listedProducts.map((product) => product.category));
     return storeCategoryOrder.filter((category) => category === "All" || allowed.has(category));
-  }, [products]);
+  }, [listedProducts]);
 
   const filteredProducts = useMemo(() => {
-    if (activeCategory === "All") return products;
-    return products.filter((product) => product.category === activeCategory);
-  }, [activeCategory, products]);
+    if (activeCategory === "All") return listedProducts;
+    return listedProducts.filter((product) => product.category === activeCategory);
+  }, [activeCategory, listedProducts]);
 
   return (
     <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[0.95fr_1.05fr]">

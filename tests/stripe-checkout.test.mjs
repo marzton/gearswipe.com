@@ -167,7 +167,7 @@ test("sold-out products never reach Stripe", async () => {
       createCheckoutSessionForProduct({
         db,
         stripe: fakeStripe,
-        productId: "yubikey-5-nfc",
+        productId: "custom-pc-build",
         origin: "https://gearswipe.example",
       }),
     (error) => error instanceof StripeCheckoutError && error.code === "product_not_eligible",
