@@ -16,6 +16,7 @@ import {
   isDropshipCheckoutEnabled,
   isDropshipSession,
   recordPaidDropshipSession,
+  shouldSendPaidOrderEmails,
 } from "../lib/dropship-checkout.ts";
 import { listedRowToStoreProduct, loadListedInventoryProducts } from "../lib/shop-catalog.ts";
 
@@ -367,4 +368,19 @@ test("a shipped order still holds its unit against the stock snapshot", async ()
     }),
     (error) => error instanceof DropshipCheckoutError && error.code === "sold_out",
   );
+});
+
+test("a replayed payment for a refunded order sends no order emails", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite);
+  const stripe = fakeStripe();
+  const { order } = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW });
+  const session = { id: "cs_test_1", payment_status: "paid", metadata: { gearswipe_dropship_order_id: order.id } };
+  const first = await recordPaidDropshipSession(db, session, NOW);
+  assert.equal(shouldSendPaidOrderEmails(first.order), true);
+  sqlite.prepare("UPDATE gearswipe_dropship_orders SET status = 'refunded' WHERE id = ?").run(order.id);
+  const replay = await recordPaidDropshipSession(db, session, NOW + 1000);
+  assert.equal(replay.status, "paid");
+  assert.equal(replay.order.status, "refunded");
+  assert.equal(shouldSendPaidOrderEmails(replay.order), false);
 });

@@ -439,6 +439,15 @@ export async function recordPaidDropshipSession(
   return { status: "paid", order: updated, firstTime: (result.meta?.changes ?? 0) > 0 };
 }
 
+/**
+ * Order emails go out only while the order still waits to be placed. A
+ * replayed payment event for an order that was since placed, shipped,
+ * cancelled or refunded must not ask for it to be placed again.
+ */
+export function shouldSendPaidOrderEmails(order: { status: DropshipOrderStatus }): boolean {
+  return order.status === "paid";
+}
+
 /** A session that ended without money: free the reservation. */
 export async function expireDropshipSession(
   db: D1Like,

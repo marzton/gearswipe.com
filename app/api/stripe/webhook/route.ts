@@ -3,6 +3,7 @@ import {
   expireDropshipSession,
   isDropshipSession,
   recordPaidDropshipSession,
+  shouldSendPaidOrderEmails,
   type DropshipWebhookSession,
 } from "@/lib/dropship-checkout";
 import { createResendMailSender, dropshipMailOptions } from "@/lib/dropship-mailer";
@@ -139,10 +140,15 @@ async function handleDropshipEvent(
   if (result.status !== "paid") {
     return Response.json({ ok: true, received: true, dropship: result.status });
   }
+  // A replayed event for an order the owner has since moved on (placed,
+  // shipped, cancelled, refunded) must not ask for it to be placed again.
+  if (!shouldSendPaidOrderEmails(result.order)) {
+    return Response.json({ ok: true, received: true, dropship: "paid", email: "skipped" });
+  }
 
-  // Each email goes out once (claimed per column); a repeat webhook after a
-  // failed send retries it. A mail failure never fails the webhook: the
-  // order row is the record and the owner can resend from the orders page.
+  // Each email goes out once (claimed per column). A mail failure never
+  // fails the webhook: the order row is the record, and the owner sees
+  // every paid order on /admin/orders even if the email didn't arrive.
   const send = createResendMailSender();
   const mail = dropshipMailOptions(origin);
   const owner = await sendOperatorOrderNotice(db, result.order, send, {

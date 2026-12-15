@@ -71,6 +71,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const authorization = await authorizeOperator();
   if (!authorization.authorized) return operatorApiFailure(authorization);
 
+  // Order actions can move money: accept them only from this site's own
+  // pages, as JSON, so another site can't post a form on the owner's behalf.
+  const requestOrigin = request.headers.get("origin");
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!requestOrigin || requestOrigin !== new URL(request.url).origin || !contentType.includes("application/json")) {
+    return Response.json({ ok: false, code: "forbidden", message: "Request not allowed." }, { status: 403 });
+  }
+
   const db = getOrdersDb();
   if (!db) {
     return Response.json({ ok: false, code: "database_unavailable" }, { status: 503 });
@@ -136,7 +144,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         {
           ok: false,
           code: "stripe_error",
-          message: "Stripe didn't complete the refund. Nothing changed on the order; try again or check Stripe.",
+          message: "The refund didn't finish. Check the payment in Stripe before you ship or try again.",
         },
         { status: 502 },
       );
