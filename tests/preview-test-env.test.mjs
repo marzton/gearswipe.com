@@ -142,8 +142,8 @@ test("buildPreviewDeployConfig rewrites identity and binding but preserves compa
       migrations_dir: "../../migrations",
     },
   ]);
-  assert.deepEqual(preview.workflows, []);
-  assert.deepEqual(preview.services, []);
+  assert.equal(preview.workflows, undefined);
+  assert.equal(preview.services, undefined);
   // The point of the guard: compatibility settings are the built config's,
   // byte for byte — same date, same flags, same order.
   assert.equal(preview.compatibility_date, builtFixture.compatibility_date);
@@ -339,4 +339,30 @@ test("seed script --remote refuses when the active binding cannot be resolved", 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /REFUSING: could not resolve the active D1 database/);
   assert.doesNotMatch(result.npxLog, /d1 execute/);
+});
+
+test("preview allowlists runtime and static assets without copying production resources", () => {
+  const built = {
+    ...builtFixture,
+    d1_databases: [],
+    assets: { directory: "../client", binding: "ASSETS", run_worker_first: true },
+    no_bundle: true,
+    routes: [{ pattern: "gearswipe.com/*" }],
+    vars: { STRIPE_SECRET_KEY: "never-copy" },
+    kv_namespaces: [{ binding: "LIVE", id: "live" }],
+    images: { binding: "IMAGES" },
+    triggers: { crons: ["* * * * *"] },
+  };
+  const preview = buildPreviewDeployConfig({
+    built, dbName: "gearswipe-preview", dbId: CANONICAL, activeDbId: CANONICAL,
+  });
+  assert.deepEqual(Object.keys(preview).sort(), [
+    "assets", "compatibility_date", "compatibility_flags", "d1_databases",
+    "main", "name", "no_bundle", "preview_urls", "workers_dev",
+  ]);
+  assert.deepEqual(preview.assets, built.assets);
+  assert.equal(preview.no_bundle, true);
+  assert.equal(preview.workers_dev, true);
+  assert.equal(preview.preview_urls, false);
+  assert.equal(preview.d1_databases[0].database_id, CANONICAL);
 });
