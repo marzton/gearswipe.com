@@ -179,7 +179,16 @@ export function StorefrontCatalog({
           category,
           products: listedProducts.filter((product) => product.category === category),
         }))
-        .filter((section) => section.products.length > 0),
+        .filter((section) => section.products.length > 0)
+        // Distinct labels can slug the same ("Car audio", "Car-audio"), so
+        // later ones get a number to keep every section id unique.
+        .map((section, _index, all) => {
+          const base = categoryAnchor(section.category);
+          const earlier = all
+            .slice(0, all.indexOf(section))
+            .filter((other) => categoryAnchor(other.category) === base).length;
+          return { ...section, anchor: earlier === 0 ? base : `${base}-${earlier + 1}` };
+        }),
     [activeCategory, categories, listedProducts],
   );
 
@@ -338,13 +347,13 @@ export function StorefrontCatalog({
         {sections.map((section) => (
           <section
             key={section.category}
-            id={categoryAnchor(section.category)}
-            aria-labelledby={`${categoryAnchor(section.category)}-title`}
+            id={section.anchor}
+            aria-labelledby={`${section.anchor}-title`}
             className="min-w-0 scroll-mt-24"
           >
             <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#111111] pb-3">
               <h3
-                id={`${categoryAnchor(section.category)}-title`}
+                id={`${section.anchor}-title`}
                 className="text-[clamp(1.75rem,5vw,2.5rem)] font-semibold leading-none tracking-[-0.05em] text-[#111111]"
               >
                 {section.category}

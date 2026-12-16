@@ -38,6 +38,9 @@ test("shop catalog renders one titled section per category", () => {
   assert.match(catalog, /sections\.map/);
   assert.match(catalog, /\{section\.category\}/);
   assert.match(catalog, /categoryAnchor/);
+  // Section ids stay unique even when two labels slug the same.
+  assert.match(catalog, /id=\{section\.anchor\}/);
+  assert.match(catalog, /`\$\{base\}-\$\{earlier \+ 1\}`/);
   // External products lead only when they have a real purchase link.
   assert.match(catalog, /product\.actionType === "external" && Boolean\(product\.externalPurchaseUrl\)/);
 });
