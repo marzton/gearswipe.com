@@ -373,6 +373,9 @@ export async function loadInventoryRows(
 export type InventoryActionCode =
   | "listed"
   | "unlisted"
+  | "approved"
+  | "rejected"
+  | "eligibility_set"
   | "not_found"
   | "invalid_transition"
   | "blocked"
