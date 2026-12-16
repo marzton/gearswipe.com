@@ -20,6 +20,15 @@ type StorefrontCatalogProps = {
 
 const FCC_MARKER = "FCC notice:";
 
+/** Listed inventory sold through GearSwipe checkout or a cleared external link. */
+function isBuyableHere(product: StoreProduct): boolean {
+  return product.actionType === "dropship" || product.actionType === "external";
+}
+
+function categoryAnchor(category: string): string {
+  return `category-${category.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+}
+
 /**
  * Cards show the short description in full. A required FCC consumer-booster
  * notice stays on the card, set smaller below it, so it can't push the card
@@ -135,21 +144,154 @@ export function StorefrontCatalog({
     [products, inStock, soldOut],
   );
 
-  // Static categories keep their curated order; categories that only come
-  // from listed inventory follow in first-seen order.
+  // Categories with products a shopper can buy right now (operator-listed
+  // inventory) lead, alphabetically, so the shop opens on what is for sale.
+  // Static categories follow in their curated order, then anything else.
   const categories = useMemo(() => {
     const present = [...new Set(listedProducts.map((product) => product.category))];
+    const buyable = present
+      .filter((category) =>
+        listedProducts.some(
+          (product) => product.category === category && isBuyableHere(product),
+        ),
+      )
+      .sort((a, b) => a.localeCompare(b));
     const curated = storeCategoryOrder.filter(
-      (category) => category === "All" || present.includes(category),
+      (category) => category !== "All" && present.includes(category) && !buyable.includes(category),
     );
-    const extra = present.filter((category) => !curated.includes(category));
-    return [...curated, ...extra];
+    const extra = present.filter(
+      (category) => !buyable.includes(category) && !curated.includes(category),
+    );
+    return ["All", ...buyable, ...curated, ...extra];
   }, [listedProducts]);
 
-  const filteredProducts = useMemo(() => {
-    if (activeCategory === "All") return listedProducts;
-    return listedProducts.filter((product) => product.category === activeCategory);
-  }, [activeCategory, listedProducts]);
+  // One titled section per category (idea from Google's Gemini Supply
+  // sample store): all of them under "All", or just the chosen one.
+  const sections = useMemo(
+    () =>
+      categories
+        .filter((category) => category !== "All")
+        .filter((category) => activeCategory === "All" || category === activeCategory)
+        .map((category) => ({
+          category,
+          products: listedProducts.filter((product) => product.category === category),
+        }))
+        .filter((section) => section.products.length > 0),
+    [activeCategory, categories, listedProducts],
+  );
+
+  const renderCard = (product: StoreProduct) => (
+    <article key={product.id} className="flex h-full min-w-0 flex-col border border-[#deded7] bg-white p-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-b border-[#ededeb] pb-3">
+        <span className="text-[10px] uppercase leading-4 tracking-[0.14em] text-[#7a7a74]">
+          {product.badge}
+        </span>
+      </div>
+
+      {product.imageUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={product.imageUrl}
+          alt={product.name}
+          loading="lazy"
+          className="mt-4 aspect-square w-full border border-[#ededeb] object-cover"
+        />
+      ) : null}
+
+      <div className="flex flex-1 flex-col justify-between gap-4 pt-4">
+        <div>
+          <h4 className="text-lg font-medium leading-snug text-[#111111] sm:text-xl">
+            {product.actionType === "dropship" ? (
+              <Link href={`/shop/${encodeURIComponent(product.id)}`} className="hover:underline">
+                {product.name}
+              </Link>
+            ) : (
+              product.name
+            )}
+          </h4>
+          <ProductDescription text={product.description} />
+        </div>
+
+        <div className="flex flex-wrap items-end justify-between gap-3 border-t border-[#ededeb] pt-4">
+          <div className="min-w-0">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">
+              {product.actionType === "quote"
+                ? "Pricing"
+                : product.actionType === "external" || product.actionType === "dropship"
+                  ? "Price"
+                  : "From"}
+            </p>
+            <p className="text-xl font-semibold text-[#111111] sm:text-2xl">{product.priceLabel}</p>
+          </div>
+
+          {product.actionType === "external" ? (
+            product.externalPurchaseUrl ? (
+              <a
+                href={product.externalPurchaseUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626]"
+              >
+                {product.actionLabel}
+              </a>
+            ) : (
+              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+                Not yet available
+              </span>
+            )
+          ) : product.actionType === "dropship" ? (
+            soldOut.has(product.id) ? (
+              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+                Sold out
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={buying === product.id}
+                onClick={() => buyNow(product.id, "/api/store/dropship-checkout")}
+                className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
+              >
+                {buying === product.id ? "Starting…" : product.actionLabel}
+              </button>
+            )
+          ) : product.actionType === "quote" ? (
+            <Link
+              href="/build/custom-pc"
+              className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
+            >
+              {product.actionLabel}
+            </Link>
+          ) : isStripeCheckoutProductId(product.id) ? (
+            soldOut.has(product.id) ? (
+              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+                Sold out
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={buying === product.id}
+                onClick={() => buyNow(product.id)}
+                className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
+              >
+                {buying === product.id ? "Starting…" : "Buy now"}
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                addToCart(product.id, 1);
+                setCartCount((current) => current + 1);
+              }}
+              className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
+            >
+              {product.actionLabel}
+            </button>
+          )}
+        </div>
+      </div>
+    </article>
+  );
 
   return (
     <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:items-start">
@@ -189,121 +331,29 @@ export function StorefrontCatalog({
         </div>
       </div>
 
-      <div className="grid min-w-0 gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
-        {filteredProducts.map((product) => (
-          <article key={product.id} className="flex h-full min-w-0 flex-col border border-[#deded7] bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ededeb] pb-3">
-              <span className="min-w-0 border border-[#deded7] bg-[#fafaf8] px-2 py-1 text-[10px] uppercase leading-4 tracking-[0.14em] text-[#5f5f59]">
-                {product.category}
-              </span>
-              <span className="text-[10px] uppercase leading-4 tracking-[0.14em] text-[#7a7a74]">
-                {product.badge}
-              </span>
+      <div className="flex min-w-0 flex-col gap-10">
+        {sections.map((section) => (
+          <section
+            key={section.category}
+            id={categoryAnchor(section.category)}
+            aria-labelledby={`${categoryAnchor(section.category)}-title`}
+            className="min-w-0 scroll-mt-24"
+          >
+            <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#111111] pb-3">
+              <h3
+                id={`${categoryAnchor(section.category)}-title`}
+                className="text-[clamp(1.75rem,5vw,2.5rem)] font-semibold leading-none tracking-[-0.05em] text-[#111111]"
+              >
+                {section.category}
+              </h3>
+              <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">
+                {section.products.length} item{section.products.length === 1 ? "" : "s"}
+              </p>
             </div>
-
-            {product.imageUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={product.imageUrl}
-                alt={product.name}
-                loading="lazy"
-                className="mt-4 aspect-square w-full border border-[#ededeb] object-cover"
-              />
-            ) : null}
-
-            <div className="flex flex-1 flex-col justify-between gap-4 pt-4">
-              <div>
-                <h3 className="text-lg font-medium leading-snug text-[#111111] sm:text-xl">
-                  {product.actionType === "dropship" ? (
-                    <Link href={`/shop/${encodeURIComponent(product.id)}`} className="hover:underline">
-                      {product.name}
-                    </Link>
-                  ) : (
-                    product.name
-                  )}
-                </h3>
-                <ProductDescription text={product.description} />
-              </div>
-
-              <div className="flex flex-wrap items-end justify-between gap-3 border-t border-[#ededeb] pt-4">
-                <div className="min-w-0">
-                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">
-                    {product.actionType === "quote"
-                      ? "Pricing"
-                      : product.actionType === "external" || product.actionType === "dropship"
-                        ? "Price"
-                        : "From"}
-                  </p>
-                  <p className="text-xl font-semibold text-[#111111] sm:text-2xl">{product.priceLabel}</p>
-                </div>
-
-                {product.actionType === "external" ? (
-                  product.externalPurchaseUrl ? (
-                    <a
-                      href={product.externalPurchaseUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626]"
-                    >
-                      {product.actionLabel}
-                    </a>
-                  ) : (
-                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
-                      Not yet available
-                    </span>
-                  )
-                ) : product.actionType === "dropship" ? (
-                  soldOut.has(product.id) ? (
-                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
-                      Sold out
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={buying === product.id}
-                      onClick={() => buyNow(product.id, "/api/store/dropship-checkout")}
-                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
-                    >
-                      {buying === product.id ? "Starting…" : product.actionLabel}
-                    </button>
-                  )
-                ) : product.actionType === "quote" ? (
-                  <Link
-                    href="/build/custom-pc"
-                    className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
-                  >
-                    {product.actionLabel}
-                  </Link>
-                ) : isStripeCheckoutProductId(product.id) ? (
-                  soldOut.has(product.id) ? (
-                    <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
-                      Sold out
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={buying === product.id}
-                      onClick={() => buyNow(product.id)}
-                      className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
-                    >
-                      {buying === product.id ? "Starting…" : "Buy now"}
-                    </button>
-                  )
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      addToCart(product.id, 1);
-                      setCartCount((current) => current + 1);
-                    }}
-                    className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
-                  >
-                    {product.actionLabel}
-                  </button>
-                )}
-              </div>
+            <div className="mt-4 grid min-w-0 gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
+              {section.products.map(renderCard)}
             </div>
-          </article>
+          </section>
         ))}
       </div>
 

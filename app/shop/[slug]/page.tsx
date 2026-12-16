@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
+import { StickyBuyBar } from "../../../components/sticky-buy-bar";
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
 import { findShopProduct } from "../../../lib/shop-catalog";
@@ -8,6 +9,8 @@ import { SiteHeader } from "../../../components/SiteHeader";
 import { SiteFooter } from "../../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
+
+const BUY_BOX_ID = "buy-box";
 
 /**
  * Shared object page for the public store catalog, rendered from catalog
@@ -78,7 +81,10 @@ export default async function ShopProductPage({
             </section>
           ) : null}
 
-          <div className="mt-8 flex flex-wrap items-end justify-between gap-4 border border-[#deded7] bg-white p-5">
+          <div
+            id={BUY_BOX_ID}
+            className="mt-8 flex flex-wrap items-end justify-between gap-4 border border-[#deded7] bg-white p-5"
+          >
             <div>
               <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
                 {product.actionType === "quote"
@@ -125,6 +131,15 @@ export default async function ShopProductPage({
           </div>
         </section>
       </div>
+      <StickyBuyBar
+        targetId={BUY_BOX_ID}
+        productId={product.id}
+        name={product.name}
+        priceLabel={product.priceLabel}
+        actionLabel={product.actionLabel}
+        actionType={product.actionType}
+        externalPurchaseUrl={product.externalPurchaseUrl}
+      />
       <SiteFooter />
     </main>
   );
