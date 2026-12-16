@@ -8,6 +8,9 @@ const FOOTER_LINKS = [
   { label: "Build a PC", href: "/build/custom-pc" },
   { label: "Journal", href: "/blog" },
   { label: "Rewards", href: "/rewards" },
+  { label: "FAQ", href: "/faq" },
+  { label: "Shipping", href: "/shipping" },
+  { label: "Returns", href: "/returns" },
   { label: "Privacy", href: "/privacy" },
   { label: "Terms", href: "/terms" },
 ];

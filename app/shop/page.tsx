@@ -2,7 +2,9 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { ContactForm } from "../../components/mail-forms";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
-import { storeProducts } from "../../lib/store-catalog";
+import { getRuntimeEnv } from "../../db";
+import type { D1Like } from "../../lib/license-pool";
+import { loadShopProducts } from "../../lib/shop-catalog";
 import { fetchMedusaProducts, medusaPilotConfig } from "../../lib/medusa-catalog";
 import { SiteHeader } from "../../components/SiteHeader";
 import { SiteFooter } from "../../components/SiteFooter";
@@ -50,13 +52,17 @@ export default async function ShopPage({ searchParams }: {
       </main>
     );
   }
+  // Static catalog plus operator-listed inventory; falls back to the static
+  // catalog alone if the database lookup fails.
+  const products = await loadShopProducts(getRuntimeEnv()?.DB as unknown as D1Like | undefined);
+
   return (
     <main className="min-h-screen bg-gs-paper text-gs-ink">
       <SiteHeader />
       <div className="mx-auto flex w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
         <section className="py-8">
-          <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">Shop</p>
-          <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">The clean catalog.</h1>
+          <p className="text-[11px] uppercase tracking-[0.3em] text-gs-muted">Shop</p>
+          <h1 className="mt-3 text-[clamp(2.25rem,7vw,3rem)] font-semibold leading-tight tracking-[-0.05em]">The clean catalog.</h1>
           <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
             Fixed-price products move directly to cart checkout. Custom systems open a quote
             workflow instead of pretending to have a static price.
@@ -67,7 +73,7 @@ export default async function ShopPage({ searchParams }: {
           eyebrow="Store inventory"
           title="Shop by category."
           description="Pick fixed-price items, keep custom builds in the quote lane, and move straight to checkout when you’re ready."
-          products={storeProducts}
+          products={products}
         />
 
         <section id="contact" className="border-t border-gs-hairline py-8">

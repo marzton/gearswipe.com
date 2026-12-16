@@ -29,9 +29,14 @@ import {
 const TRANSITIONS: Record<InventoryState, InventoryState[]> = {
   imported: ["needs_review", "rejected"],
   needs_review: ["approved", "rejected"],
-  approved: ["pushed_draft", "rejected"],
+  // The store dashboard may list an approved item directly once it passes
+  // every sale gate (lib/admin-store-dashboard.ts listInventoryRecord).
+  approved: ["pushed_draft", "listed", "rejected"],
   pushed_draft: ["listed", "rejected"],
-  listed: [],
+  // Unlisting is a pause, not a rejection: the record goes back to
+  // pushed_draft (off /shop) and can be listed again once it passes the
+  // gates. Orders already taken are untouched (lib/admin-store-dashboard.ts).
+  listed: ["pushed_draft"],
   rejected: ["needs_review"], // explicit un-reject only; imports never do this
 };
 
@@ -53,7 +58,11 @@ async function loadRecord(store: InventoryStore, gsId: string): Promise<Inventor
   return record;
 }
 
-/** Generic guarded transition for the simple edges (imported → needs_review, pushed_draft → listed, un-reject). */
+/**
+ * Generic guarded transition for the simple edges (imported → needs_review,
+ * pushed_draft → listed, un-reject). listed → pushed_draft (unlist) goes
+ * through unlistInventoryRecord in lib/admin-store-dashboard.ts.
+ */
 export async function transitionRecord(
   store: InventoryStore,
   gsId: string,

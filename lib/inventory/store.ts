@@ -66,6 +66,7 @@ export const INVENTORY_TABLE_DDL = [
     category TEXT,
     approved_selling_price_cents INTEGER,
     medusa_product_id TEXT,
+    external_purchase_url TEXT,
     state TEXT NOT NULL DEFAULT 'imported' CHECK (state IN ('imported', 'needs_review', 'approved', 'pushed_draft', 'listed', 'rejected')),
     state_changed_at INTEGER NOT NULL,
     approved_by TEXT,

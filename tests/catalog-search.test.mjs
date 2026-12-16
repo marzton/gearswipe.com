@@ -26,10 +26,10 @@ test("matches name case-insensitively", () => {
 });
 
 test("matches id case-insensitively", () => {
-  const results = searchCatalog("Yubikey-5");
+  const results = searchCatalog("Antivirus-SUITE");
   assert.deepEqual(
     results.map((r) => r.id),
-    ["yubikey-5-nfc"],
+    ["antivirus-suite"],
   );
 });
 
