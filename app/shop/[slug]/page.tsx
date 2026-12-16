@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
 import { getRuntimeEnv } from "../../../db";
@@ -8,6 +9,36 @@ import { SiteHeader } from "../../../components/SiteHeader";
 import { SiteFooter } from "../../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const product = await findShopProduct(
+    getRuntimeEnv()?.DB as unknown as D1Like | undefined,
+    slug,
+  );
+  if (!product) return {};
+
+  const title = `${product.name} | GearSwipe`;
+  const description = product.description.trim() ? product.description : undefined;
+  return {
+    // `absolute` bypasses the root layout's "%s — GearSwipe" template so the
+    // rendered title is exactly "<name> | GearSwipe".
+    title: { absolute: title },
+    description,
+    openGraph: {
+      title,
+      description,
+      type: "product",
+      ...(product.imageUrl
+        ? { images: [{ url: product.imageUrl, alt: product.name }] }
+        : {}),
+    },
+  };
+}
 
 /**
  * Shared object page for the public store catalog, rendered from catalog
