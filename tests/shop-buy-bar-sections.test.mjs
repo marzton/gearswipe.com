@@ -75,3 +75,10 @@ test("home page shows the slider when listed products exist and keeps the plate 
   assert.match(slider, /prefers-reduced-motion/);
   assert.match(slider, /\/shop\/\$\{encodeURIComponent\(slide\.id\)\}/);
 });
+
+test("top menu no longer lists Journal or Build a PC", () => {
+  const header = read("components/SiteHeader.tsx");
+  const nav = header.slice(header.indexOf("const NAV_LINKS"), header.indexOf("];"));
+  assert.doesNotMatch(nav, /Journal|Build a PC/);
+  assert.match(nav, /label: "Shop"/);
+});
