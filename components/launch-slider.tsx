@@ -9,9 +9,9 @@ const AUTO_ADVANCE_MS = 5000;
 /**
  * Going-live campaign slider for the home page hero: the products listed
  * for sale in the shop, one per slide, each linking to its /shop/[slug]
- * page. It scrolls by swipe or arrows, and moves on by itself every few
- * seconds unless the shopper is hovering or touching it, has moved it
- * themselves, or prefers reduced motion.
+ * page. It scrolls by swipe, wheel or arrows, and moves on by itself every
+ * few seconds unless the shopper is hovering over or focused on it, has
+ * moved it themselves in any way, or prefers reduced motion.
  */
 export function LaunchSlider({ slides }: { slides: ReadonlyArray<LaunchSlide> }) {
   const track = useRef<HTMLDivElement>(null);
@@ -77,6 +77,11 @@ export function LaunchSlider({ slides }: { slides: ReadonlyArray<LaunchSlide> })
     >
       <div
         ref={track}
+        // Any scroll the shopper makes by hand (wheel, trackpad, scrollbar
+        // drag, keys) stops the automatic advance, like a swipe or arrow.
+        onWheel={() => setStopped(true)}
+        onPointerDown={() => setStopped(true)}
+        onKeyDown={() => setStopped(true)}
         className="flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {slides.map((slide, index) => (

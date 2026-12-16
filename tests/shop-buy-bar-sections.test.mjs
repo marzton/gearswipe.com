@@ -14,12 +14,16 @@ test("product page renders the stay-in-view buy bar against its inline buy box",
 test("inline Buy button and buy bar share one dropship checkout path", () => {
   const bar = read("components/sticky-buy-bar.tsx");
   const button = read("components/dropship-buy-button.tsx");
-  const hook = read("components/use-dropship-checkout.ts");
+  const hook = read("components/use-dropship-checkout.tsx");
   assert.match(bar, /useDropshipCheckout/);
   assert.match(button, /useDropshipCheckout/);
   assert.doesNotMatch(bar, /fetch\(/);
   assert.doesNotMatch(button, /fetch\(/);
   assert.match(hook, /\/api\/store\/dropship-checkout/);
+  // One shared in-flight state for both buttons on a product page.
+  assert.match(hook, /export function DropshipCheckoutProvider/);
+  assert.match(hook, /if \(busy\) return;/);
+  assert.match(read("app/shop/[slug]/page.tsx"), /<DropshipCheckoutProvider productId=\{product\.id\}>/);
 });
 
 test("buy bar hides once the inline buy box is reached, so one Buy button shows", () => {
@@ -34,6 +38,8 @@ test("shop catalog renders one titled section per category", () => {
   assert.match(catalog, /sections\.map/);
   assert.match(catalog, /\{section\.category\}/);
   assert.match(catalog, /categoryAnchor/);
+  // External products lead only when they have a real purchase link.
+  assert.match(catalog, /product\.actionType === "external" && Boolean\(product\.externalPurchaseUrl\)/);
 });
 
 test("home page slider takes buyable listed products, one category at a time", async () => {
@@ -73,6 +79,9 @@ test("home page shows the slider when listed products exist and keeps the plate 
   assert.match(home, /loadListedInventoryProducts/);
   const slider = read("components/launch-slider.tsx");
   assert.match(slider, /prefers-reduced-motion/);
+  for (const handler of ["onWheel", "onPointerDown", "onKeyDown", "onTouchStart"]) {
+    assert.match(slider, new RegExp(`${handler}=\\{\\(\\) => setStopped\\(true\\)\\}`));
+  }
   assert.match(slider, /\/shop\/\$\{encodeURIComponent\(slide\.id\)\}/);
 });
 

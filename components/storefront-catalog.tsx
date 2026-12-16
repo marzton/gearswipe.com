@@ -22,7 +22,10 @@ const FCC_MARKER = "FCC notice:";
 
 /** Listed inventory sold through GearSwipe checkout or a cleared external link. */
 function isBuyableHere(product: StoreProduct): boolean {
-  return product.actionType === "dropship" || product.actionType === "external";
+  return (
+    product.actionType === "dropship" ||
+    (product.actionType === "external" && Boolean(product.externalPurchaseUrl))
+  );
 }
 
 function categoryAnchor(category: string): string {
