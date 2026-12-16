@@ -11,6 +11,7 @@ export const metadata: Metadata = {
     "GearSwipe finds products worth owning, tests what marketing doesn't, and revisits them after the hype is gone.",
   other: {
     "google-adsense-account": "ca-pub-5105781580031290",
+    "facebook-domain-verification": "adn6juuah7w36660w02uaq1gx905py",
   },
 };
 
