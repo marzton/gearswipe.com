@@ -28,7 +28,7 @@ const QUESTIONS: Array<{ q: string; a: React.ReactNode }> = [
   { q: "My item arrived damaged. What now?", a: "Email us within 5 days with photos of the box and the item, and keep all the packaging. We'll send a replacement at no cost to you." },
   { q: "Is there a warranty?", a: "Items carry the manufacturer's warranty. For the first 30 days we handle defects directly; after that, we'll point you to the manufacturer's warranty service." },
   { q: "Do I need to do anything before using a signal booster?", a: "Yes. US rules require you to register a consumer signal booster with your wireless provider before use. The steps are in your receipt." },
-  { q: "How do I pay?", a: "By card, Apple Pay or Google Pay through Stripe. We never see or store your card number." },
+  { q: "How do I pay?", a: "Through Stripe, by card, Apple Pay, Google Pay, Link, Cash App Pay or Amazon Pay, or over time with Klarna or Affirm. We never see or store your card number." },
   { q: "Do you charge sales tax?", a: "We collect sales tax on orders shipped to New York, shown at checkout before you pay. Other states aren't charged sales tax at this time." },
   {
     q: "How do I contact you?",

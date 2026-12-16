@@ -44,6 +44,26 @@ body {
   color: var(--foreground);
   font-family: var(--font-plex-sans), Arial, Helvetica, sans-serif;
   text-rendering: optimizeLegibility;
+  /* Long words, emails and model numbers wrap instead of spilling out of
+     their boxes on narrow screens. */
+  overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
 }
 
 @layer base {

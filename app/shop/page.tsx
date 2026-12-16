@@ -61,8 +61,8 @@ export default async function ShopPage({ searchParams }: {
       <SiteHeader />
       <div className="mx-auto flex w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
         <section className="py-8">
-          <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">Shop</p>
-          <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">The clean catalog.</h1>
+          <p className="text-[11px] uppercase tracking-[0.3em] text-gs-muted">Shop</p>
+          <h1 className="mt-3 text-[clamp(2.25rem,7vw,3rem)] font-semibold leading-tight tracking-[-0.05em]">The clean catalog.</h1>
           <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
             Fixed-price products move directly to cart checkout. Custom systems open a quote
             workflow instead of pretending to have a static price.

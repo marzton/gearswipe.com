@@ -18,6 +18,29 @@ type StorefrontCatalogProps = {
   products?: ReadonlyArray<StoreProduct>;
 };
 
+const FCC_MARKER = "FCC notice:";
+
+/**
+ * Cards show the short description in full. A required FCC consumer-booster
+ * notice stays on the card, set smaller below it, so it can't push the card
+ * out of shape.
+ */
+function ProductDescription({ text }: { text: string }) {
+  const at = text.indexOf(FCC_MARKER);
+  const summary = (at >= 0 ? text.slice(0, at) : text).trim();
+  const notice = at >= 0 ? text.slice(at + FCC_MARKER.length).trim() : "";
+  return (
+    <>
+      {summary ? <p className="mt-2 text-sm leading-6 text-[#5f5f59]">{summary}</p> : null}
+      {notice ? (
+        <p className="mt-3 border-l-2 border-[#deded7] pl-3 text-xs leading-5 text-[#7a7a74]">
+          <span className="font-semibold uppercase tracking-[0.12em]">FCC notice</span> {notice}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function StorefrontCatalog({
   eyebrow,
   title,
@@ -129,9 +152,9 @@ export function StorefrontCatalog({
   }, [activeCategory, listedProducts]);
 
   return (
-    <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[0.95fr_1.05fr]">
-      <div className="border border-[#deded7] bg-white p-5 sm:p-6">
-        <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">{eyebrow}</p>
+    <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:items-start">
+      <div className="min-w-0 border border-[#deded7] bg-white p-5 sm:p-6 lg:sticky lg:top-24">
+        <p className="text-[11px] uppercase tracking-[0.24em] text-[#7a7a74]">{eyebrow}</p>
         <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">{title}</h2>
         <p className="mt-3 max-w-2xl text-sm leading-7 text-[#5f5f59]">{description}</p>
 
@@ -152,9 +175,9 @@ export function StorefrontCatalog({
           ))}
         </div>
 
-        <div className="mt-5 flex items-center justify-between border border-[#ededeb] bg-[#fafaf8] px-4 py-3">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border border-[#ededeb] bg-[#fafaf8] px-4 py-3">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.3em] text-[#7a7a74]">Cart</p>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">Cart</p>
             <p className="text-sm text-[#5f5f59]">{cartCount} item{cartCount === 1 ? "" : "s"} saved</p>
           </div>
           <Link
@@ -166,14 +189,14 @@ export function StorefrontCatalog({
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid min-w-0 gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
         {filteredProducts.map((product) => (
-          <article key={product.id} className="flex h-full flex-col border border-[#deded7] bg-white p-4">
-            <div className="flex items-center justify-between gap-3 border-b border-[#ededeb] pb-3">
-              <span className="border border-[#deded7] bg-[#fafaf8] px-2 py-1 text-[11px] uppercase tracking-[0.28em] text-[#5f5f59]">
+          <article key={product.id} className="flex h-full min-w-0 flex-col border border-[#deded7] bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ededeb] pb-3">
+              <span className="min-w-0 border border-[#deded7] bg-[#fafaf8] px-2 py-1 text-[10px] uppercase leading-4 tracking-[0.14em] text-[#5f5f59]">
                 {product.category}
               </span>
-              <span className="text-[11px] uppercase tracking-[0.28em] text-[#7a7a74]">
+              <span className="text-[10px] uppercase leading-4 tracking-[0.14em] text-[#7a7a74]">
                 {product.badge}
               </span>
             </div>
@@ -190,20 +213,28 @@ export function StorefrontCatalog({
 
             <div className="flex flex-1 flex-col justify-between gap-4 pt-4">
               <div>
-                <h3 className="text-xl font-medium text-[#111111]">{product.name}</h3>
-                <p className="mt-2 text-sm leading-7 text-[#5f5f59]">{product.description}</p>
+                <h3 className="text-lg font-medium leading-snug text-[#111111] sm:text-xl">
+                  {product.actionType === "dropship" ? (
+                    <Link href={`/shop/${encodeURIComponent(product.id)}`} className="hover:underline">
+                      {product.name}
+                    </Link>
+                  ) : (
+                    product.name
+                  )}
+                </h3>
+                <ProductDescription text={product.description} />
               </div>
 
-              <div className="flex items-end justify-between gap-3 border-t border-[#ededeb] pt-4">
-                <div>
-                  <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
+              <div className="flex flex-wrap items-end justify-between gap-3 border-t border-[#ededeb] pt-4">
+                <div className="min-w-0">
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">
                     {product.actionType === "quote"
                       ? "Pricing"
                       : product.actionType === "external" || product.actionType === "dropship"
                         ? "Price"
                         : "From"}
                   </p>
-                  <p className="text-2xl font-semibold text-[#111111]">{product.priceLabel}</p>
+                  <p className="text-xl font-semibold text-[#111111] sm:text-2xl">{product.priceLabel}</p>
                 </div>
 
                 {product.actionType === "external" ? (
@@ -286,8 +317,8 @@ export function StorefrontCatalog({
         <div className="border border-[#deded7] bg-[#fafaf8] p-5 sm:p-6 lg:col-span-2">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Checkout lane</p>
-              <h3 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#7a7a74]">Checkout lane</p>
+              <h3 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#111111] sm:text-2xl">
                 Fixed-price items can move straight to request checkout.
               </h3>
             </div>
