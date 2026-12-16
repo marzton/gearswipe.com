@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { ContactForm } from "../../components/mail-forms";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
@@ -10,6 +11,21 @@ import { SiteHeader } from "../../components/SiteHeader";
 import { SiteFooter } from "../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
+
+const shopDescription =
+  "The clean catalog: fixed-price products move directly to cart checkout, and custom systems open a quote workflow instead of pretending to have a static price.";
+
+export const metadata: Metadata = {
+  // `absolute` bypasses the root layout's "%s — GearSwipe" template so the
+  // rendered title is exactly "Shop | GearSwipe".
+  title: { absolute: "Shop | GearSwipe" },
+  description: shopDescription,
+  openGraph: {
+    title: "Shop | GearSwipe",
+    description: shopDescription,
+    type: "website",
+  },
+};
 
 export default async function ShopPage({ searchParams }: {
   searchParams: Promise<{ page?: string | string[] }>;
