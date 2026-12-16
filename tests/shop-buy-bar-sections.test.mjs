@@ -35,3 +35,43 @@ test("shop catalog renders one titled section per category", () => {
   assert.match(catalog, /\{section\.category\}/);
   assert.match(catalog, /categoryAnchor/);
 });
+
+test("home page slider takes buyable listed products, one category at a time", async () => {
+  const { launchSlides, launchHeadline } = await import("../lib/launch-slides.ts");
+  const p = (id, category, priceCents, extra = {}) => ({
+    id,
+    name: id,
+    category,
+    priceCents,
+    priceLabel: `$${priceCents / 100}`,
+    description: "",
+    actionLabel: "Buy now",
+    actionType: "dropship",
+    badge: "Dropship",
+    ...extra,
+  });
+  const slides = launchSlides([
+    p("stereo-b", "Car stereos", 59999),
+    p("stereo-a", "Car stereos", 53000),
+    p("sub-a", "Car subwoofers", 20000),
+    p("booster-a", "Cell signal boosters", 34999),
+    p("not-yet", "Car stereos", 1000, { actionType: "external" }),
+    p("quote", "Configured systems", null, { actionType: "quote" }),
+  ]);
+  assert.deepEqual(
+    slides.map((slide) => slide.id),
+    ["stereo-a", "sub-a", "booster-a", "stereo-b"],
+  );
+  assert.equal(launchHeadline(slides), "Car stereos, car subwoofers and cell signal boosters.");
+  assert.equal(launchHeadline([]), "");
+});
+
+test("home page shows the slider when listed products exist and keeps the plate otherwise", () => {
+  const home = read("app/page.tsx");
+  assert.match(home, /<LaunchSlider slides=\{slides\}/);
+  assert.match(home, /slides\.length > 0 \?/);
+  assert.match(home, /loadListedInventoryProducts/);
+  const slider = read("components/launch-slider.tsx");
+  assert.match(slider, /prefers-reduced-motion/);
+  assert.match(slider, /\/shop\/\$\{encodeURIComponent\(slide\.id\)\}/);
+});
