@@ -121,13 +121,6 @@ const worker = {
       return Response.json({ error: "Not found" }, { status: 404 });
     }
 
-    // The homepage is served from a self-contained string, ahead of anything
-    // that can fail. See worker/landing-page.ts for why, and for how to remove
-    // this once app/page.tsx renders reliably in production.
-    if (url.pathname === "/" || url.pathname === "/index.html") {
-      return withSecurityHeaders(landingResponse());
-    }
-
     try {
       if (url.pathname === "/_vinext/image") {
         const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
@@ -144,9 +137,11 @@ const worker = {
       return withSecurityHeaders(await handler.fetch(request, env, ctx));
     } catch (error) {
       // Anything thrown past this point used to reach the client as Cloudflare
-      // error 1101. While the app router is still being brought up, fail into
-      // the landing page for navigations and JSON for everything else, and log
-      // the cause so `wrangler tail` still shows it.
+      // error 1101. The app router now serves every route directly (the
+      // unconditional "/" bypass to the static landing page was removed once
+      // app/page.tsx proved reliable); this static page is now only a
+      // last-resort fallback if the app router itself throws. Log the cause
+      // so `wrangler tail` still shows it.
       console.error(`Unhandled error serving ${url.pathname}:`, error);
 
       if (wantsHtml(request)) {
