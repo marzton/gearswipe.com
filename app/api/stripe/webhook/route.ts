@@ -38,8 +38,12 @@ export const runtime = "edge";
  * Disputes on dropship orders (charge.dispute.created / .closed) are
  * recorded on the order and the owner is alerted (lib/dropship-disputes.ts).
  *
- * The Stripe webhook endpoint (test and live) must subscribe to exactly
- * these events, or the matching handling silently never runs:
+ * Each Worker has exactly one Stripe endpoint and one signing secret in
+ * STRIPE_WEBHOOK_SECRET: production (gearswipe) the live endpoint, preview
+ * (gearswipe-preview) the test endpoint. Don't point a second endpoint at
+ * the same Worker: its events would fail the signature check. The endpoint
+ * must subscribe to exactly these events, or the matching handling silently
+ * never runs:
  *   checkout.session.completed
  *   checkout.session.async_payment_succeeded
  *   checkout.session.async_payment_failed

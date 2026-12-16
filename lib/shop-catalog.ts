@@ -34,6 +34,7 @@ export const LISTED_INVENTORY_SQL = `SELECT gs_id, gs_title, source_title, gs_de
    AND approved_selling_price_cents > 0
    AND qty_on_hand > 0
    AND (map_cents IS NULL OR approved_selling_price_cents >= map_cents)
+   AND (dealer_cost_cents IS NULL OR approved_selling_price_cents > dealer_cost_cents)
  ORDER BY COALESCE(gs_title, source_title)`;
 
 export type ListedInventoryRow = {

@@ -20,8 +20,9 @@ ALTER TABLE gearswipe_dropship_orders ADD COLUMN stripe_dispute_id TEXT;
 ALTER TABLE gearswipe_dropship_orders ADD COLUMN dispute_opened_alerted_at INTEGER;
 ALTER TABLE gearswipe_dropship_orders ADD COLUMN dispute_closed_alerted_at INTEGER;
 
--- Anti-hoarding: a one-way hash of the shopper's IP address (never the
--- address itself), so one shopper can't hold every unit in open checkouts.
+-- Anti-hoarding: a keyed hash (HMAC) of the shopper's network address
+-- (never the address itself), so one network can't hold every unit in open
+-- checkouts.
 ALTER TABLE gearswipe_dropship_orders ADD COLUMN hold_key TEXT;
 CREATE INDEX gearswipe_dropship_orders_hold_key
   ON gearswipe_dropship_orders (hold_key, status, created_at);

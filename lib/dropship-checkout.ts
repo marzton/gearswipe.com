@@ -31,8 +31,11 @@ import type { StripeClientLike } from "./stripe-checkout.ts";
 export const DROPSHIP_SESSION_TTL_MINUTES = 30;
 export const DROPSHIP_RESERVATION_TTL_MINUTES = 35;
 export const DROPSHIP_STOCK_MAX_AGE_DAYS = 7;
-/** Open (unpaid) checkouts one shopper may hold at once, across all items. */
-export const DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER = 2;
+/**
+ * Open (unpaid) checkouts one network address may hold at once, across all
+ * items. Generous enough for a household or office sharing one address.
+ */
+export const DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const GS_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -149,7 +152,13 @@ export async function findDropshipProduct(
  */
 export async function reserveDropshipOrder(
   db: D1Like,
-  input: { product: DropshipProductRow; now: number; livemode?: boolean; holdKey?: string | null },
+  input: {
+    product: DropshipProductRow;
+    now: number;
+    livemode?: boolean;
+    holdKey?: string | null;
+    holdOwner?: string | null;
+  },
 ): Promise<DropshipOrderRow | null> {
   const { product, now } = input;
   // Test and live orders are counted apart, so test purchases on the same
@@ -161,13 +170,16 @@ export async function reserveDropshipOrder(
     .prepare(
       `INSERT INTO gearswipe_dropship_orders
          (id, gs_id, source_provider, source_sku, product_name, quantity,
-          amount_cents, currency, status, livemode, hold_key, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?, ?, ?
+          amount_cents, currency, status, livemode, hold_key, hold_owner, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?, ?, ?, ?
         WHERE (SELECT COUNT(*) FROM gearswipe_dropship_orders
                 WHERE gs_id = ?
                   AND COALESCE(livemode, 0) = ?
                   AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
-                       OR (status = 'pending' AND created_at > ?))) < ?`,
+                       OR (status = 'pending' AND created_at > ?))) < ?
+          AND (? IS NULL
+               OR (SELECT COUNT(*) FROM gearswipe_dropship_orders
+                    WHERE hold_key = ? AND status = 'pending' AND created_at > ?) < ?)`,
     )
     .bind(
       id,
@@ -178,12 +190,17 @@ export async function reserveDropshipOrder(
       product.approved_selling_price_cents,
       mode,
       input.holdKey ?? null,
+      input.holdOwner ?? null,
       now,
       now,
       product.gs_id,
       mode,
       pendingCutoff,
       product.qty_on_hand,
+      input.holdKey ?? null,
+      input.holdKey ?? null,
+      pendingCutoff,
+      DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER,
     )
     .run();
   if ((result.meta?.changes ?? 0) === 0) return null;
@@ -278,47 +295,103 @@ async function expireStripeSessionQuietly(stripe: StripeClientLike, sessionId: s
   }
 }
 
-/**
- * A one-way hash of the shopper's IP address. Only the hash is stored; it
- * links one shopper's open checkouts so they can't hold every unit.
- */
-export async function shopperHoldKey(ip: string | null | undefined): Promise<string | null> {
-  const value = (ip ?? "").trim();
+function hex(bytes: ArrayBuffer, length = 16): string {
+  return Array.from(new Uint8Array(bytes).slice(0, length), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The network a shopper is on: the IPv4 address, or the IPv6 /64. */
+export function holdNetwork(ip: string | null | undefined): string | null {
+  const value = (ip ?? "").trim().toLowerCase();
   if (!value) return null;
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`gearswipe-hold:${value}`),
-  );
-  return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (!value.includes(":")) return value;
+  const [head, tail = ""] = value.split("::");
+  const headParts = head ? head.split(":") : [];
+  const tailParts = value.includes("::") && tail ? tail.split(":") : [];
+  const missing = Math.max(0, 8 - headParts.length - tailParts.length);
+  const groups = value.includes("::")
+    ? [...headParts, ...Array(missing).fill("0"), ...tailParts]
+    : headParts;
+  return `${groups.slice(0, 4).map((g) => (g || "0").replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
 /**
- * A shopper who comes back to the same item (for example after pressing
- * Back on Stripe's page) frees their own earlier hold on it first, so a
- * cancelled checkout doesn't keep the unit for half an hour. The old Stripe
- * session is closed before the row is released, so it can't be paid later.
+ * A keyed one-way hash (HMAC) of the shopper's network address. Only the
+ * hash is stored; it caps how many unpaid checkouts one network can hold.
  */
-async function releaseShopperHolds(
+export async function shopperHoldKey(
+  ip: string | null | undefined,
+  secret: string,
+): Promise<string | null> {
+  const network = holdNetwork(ip);
+  if (!network) return null;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(`gearswipe-hold:${secret}`),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(network)));
+}
+
+/** Name of the first-party cookie that marks one browser's checkouts. */
+export const CHECKOUT_COOKIE = "gs_checkout";
+const CHECKOUT_COOKIE_PATTERN = /^[0-9a-f]{32}$/;
+
+/** The cookie value from a Cookie header, if it is well formed. */
+export function readCheckoutCookie(cookieHeader: string | null | undefined): string | null {
+  for (const part of (cookieHeader ?? "").split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === CHECKOUT_COOKIE) {
+      const value = rest.join("=").trim();
+      return CHECKOUT_COOKIE_PATTERN.test(value) ? value : null;
+    }
+  }
+  return null;
+}
+
+export function newCheckoutCookieValue(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Stored form of the browser cookie, so the database never holds the cookie itself. */
+export async function checkoutHoldOwner(cookieValue: string | null | undefined): Promise<string | null> {
+  if (!cookieValue || !CHECKOUT_COOKIE_PATTERN.test(cookieValue)) return null;
+  return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`gearswipe-owner:${cookieValue}`)));
+}
+
+/**
+ * A shopper who comes back to the same item in the same browser (for
+ * example after pressing Back on Stripe's page) frees their own earlier hold
+ * on it first, so a cancelled checkout doesn't keep the unit for half an
+ * hour. Only holds made by this browser's cookie are touched, never another
+ * shopper's on the same network. The old Stripe session is closed first, so
+ * it can't be paid later; a hold whose session can't be closed is left alone.
+ */
+async function releaseOwnHolds(
   db: D1Like,
   stripe: StripeClientLike,
-  input: { holdKey: string; gsId: string; now: number },
+  input: { holdOwner: string; gsId: string; now: number },
 ): Promise<void> {
+  const expire = stripe.checkout.sessions.expire;
+  if (!expire) return;
   const pendingCutoff = input.now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
   const { results } = await db
     .prepare(
       `SELECT id, stripe_session_id FROM gearswipe_dropship_orders
-        WHERE hold_key = ? AND gs_id = ? AND status = 'pending' AND created_at > ?`,
+        WHERE hold_owner = ? AND gs_id = ? AND status = 'pending'
+          AND stripe_session_id IS NOT NULL AND created_at > ?`,
     )
-    .bind(input.holdKey, input.gsId, pendingCutoff)
-    .all<{ id: string; stripe_session_id: string | null }>();
+    .bind(input.holdOwner, input.gsId, pendingCutoff)
+    .all<{ id: string; stripe_session_id: string }>();
   for (const row of results ?? []) {
-    if (row.stripe_session_id) {
-      try {
-        await stripe.checkout.sessions.expire?.(row.stripe_session_id);
-      } catch {
-        // Already paid or already closed: leave the row for the webhook.
-        continue;
-      }
+    try {
+      await expire.call(stripe.checkout.sessions, row.stripe_session_id);
+    } catch {
+      // Already paid or already closed: leave the row for the webhook.
+      continue;
     }
     await markPendingExpired(db, row.id, input.now);
   }
@@ -338,8 +411,10 @@ export async function createDropshipCheckoutSession(input: {
   now?: number;
   /** Whether the Stripe key in use is live; decides which stock count applies. */
   livemode?: boolean;
-  /** One-way hash of the shopper's IP (see shopperHoldKey); limits open holds. */
+  /** Keyed hash of the shopper's network (see shopperHoldKey); caps open holds. */
   holdKey?: string | null;
+  /** Hash of this browser's checkout cookie (see checkoutHoldOwner). */
+  holdOwner?: string | null;
 }): Promise<DropshipCheckoutResult> {
   const now = input.now ?? Date.now();
   const product = await findDropshipProduct(input.db, input.gsId);
@@ -357,22 +432,9 @@ export async function createDropshipCheckoutSession(input: {
   }
 
   const holdKey = input.holdKey ?? null;
-  if (holdKey) {
-    await releaseShopperHolds(input.db, input.stripe, { holdKey, gsId: product.gs_id, now });
-    const pendingCutoff = now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
-    const open = await input.db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM gearswipe_dropship_orders
-          WHERE hold_key = ? AND status = 'pending' AND created_at > ?`,
-      )
-      .bind(holdKey, pendingCutoff)
-      .first<{ n: number }>();
-    if (Number(open?.n ?? 0) >= DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER) {
-      throw new DropshipCheckoutError(
-        "too_many_holds",
-        "You already have checkouts open. Finish or close one, then try again in a few minutes.",
-      );
-    }
+  const holdOwner = input.holdOwner ?? null;
+  if (holdOwner) {
+    await releaseOwnHolds(input.db, input.stripe, { holdOwner, gsId: product.gs_id, now });
   }
 
   const order = await reserveDropshipOrder(input.db, {
@@ -380,8 +442,25 @@ export async function createDropshipCheckoutSession(input: {
     now,
     livemode: input.livemode === true,
     holdKey,
+    holdOwner,
   });
   if (!order) {
+    if (holdKey) {
+      const pendingCutoff = now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+      const open = await input.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM gearswipe_dropship_orders
+            WHERE hold_key = ? AND status = 'pending' AND created_at > ?`,
+        )
+        .bind(holdKey, pendingCutoff)
+        .first<{ n: number }>();
+      if (Number(open?.n ?? 0) >= DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER) {
+        throw new DropshipCheckoutError(
+          "too_many_holds",
+          "There are already several checkouts open from your network. Finish or close one, then try again in a few minutes.",
+        );
+      }
+    }
     throw new DropshipCheckoutError("sold_out", `${productName(product)} is sold out.`);
   }
 
@@ -407,7 +486,7 @@ export async function createDropshipCheckoutSession(input: {
 
   const bound = await input.db
     .prepare(
-      "UPDATE gearswipe_dropship_orders SET stripe_session_id = ?, livemode = ?, updated_at = ? WHERE id = ? AND stripe_session_id IS NULL",
+      "UPDATE gearswipe_dropship_orders SET stripe_session_id = ?, livemode = ?, updated_at = ? WHERE id = ? AND stripe_session_id IS NULL AND status = 'pending'",
     )
     // Stripe's own word on the mode wins, so a live buyer never sees the
     // test-order banner while the payment is still being confirmed.

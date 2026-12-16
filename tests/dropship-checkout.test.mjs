@@ -16,6 +16,9 @@ import {
   isDropshipCheckoutEnabled,
   paymentMismatch,
   shopperHoldKey,
+  checkoutHoldOwner,
+  holdNetwork,
+  readCheckoutCookie,
   DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER,
   isDropshipSession,
   recordPaidDropshipSession,
@@ -29,6 +32,7 @@ const migrations = [
   "0013_dropship_orders.sql",
   "0014_dropship_order_notifications.sql",
   "0015_dropship_order_ops.sql",
+  "0016_dropship_hold_owner.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -474,33 +478,78 @@ test("an item priced at or below supplier cost can't be bought", async () => {
   );
 });
 
-test("one shopper can't hold every unit in open checkouts", async () => {
+test("one network can't hold every unit in open checkouts", async () => {
   const { sqlite, db } = createDb();
-  const items = [1, 2, 3].map(() => insertRecord(sqlite, { qty_on_hand: 5 }));
+  const items = [1, 2, 3, 4].map(() => insertRecord(sqlite, { qty_on_hand: 5 }));
   const stripe = fakeStripe();
-  const holdKey = await shopperHoldKey("203.0.113.7");
+  const holdKey = await shopperHoldKey("203.0.113.7", "secret");
   assert.match(holdKey, /^[0-9a-f]{32}$/);
-  assert.equal(await shopperHoldKey(""), null);
+  assert.equal(await shopperHoldKey("", "secret"), null);
+  assert.notEqual(holdKey, await shopperHoldKey("203.0.113.7", "other-secret"));
   for (let i = 0; i < DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER; i += 1) {
     await createDropshipCheckoutSession({ db, stripe, gsId: items[i].gs_id, origin: "https://x", now: NOW, holdKey });
   }
   await assert.rejects(
-    createDropshipCheckoutSession({ db, stripe, gsId: items[2].gs_id, origin: "https://x", now: NOW, holdKey }),
+    createDropshipCheckoutSession({ db, stripe, gsId: items[3].gs_id, origin: "https://x", now: NOW, holdKey }),
     (error) => error instanceof DropshipCheckoutError && error.code === "too_many_holds",
   );
-  // Another shopper is unaffected.
-  const other = await shopperHoldKey("198.51.100.9");
-  await createDropshipCheckoutSession({ db, stripe, gsId: items[2].gs_id, origin: "https://x", now: NOW, holdKey: other });
+  const other = await shopperHoldKey("198.51.100.9", "secret");
+  await createDropshipCheckoutSession({ db, stripe, gsId: items[3].gs_id, origin: "https://x", now: NOW, holdKey: other });
 });
 
-test("coming back to the same item frees the shopper's earlier hold and closes its Stripe page", async () => {
+test("IPv6 shoppers are grouped by their /64 network", () => {
+  assert.equal(holdNetwork("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+  assert.equal(holdNetwork("2001:0db8:0001:0002:ffff:1:2:3"), "2001:db8:1:2::/64");
+  assert.equal(holdNetwork("2001:db8::5"), "2001:db8:0:0::/64");
+  assert.equal(holdNetwork("203.0.113.7"), "203.0.113.7");
+});
+
+test("a retry in the same browser frees that browser's earlier hold and closes its Stripe page", async () => {
   const { sqlite, db } = createDb();
   const row = insertRecord(sqlite, { qty_on_hand: 1 });
   const stripe = fakeStripe();
-  const holdKey = await shopperHoldKey("203.0.113.8");
-  const first = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW, holdKey });
-  const second = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW + 1000, holdKey });
+  const holdOwner = await checkoutHoldOwner("0123456789abcdef0123456789abcdef");
+  const first = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW, holdOwner });
+  const second = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW + 1000, holdOwner });
   assert.deepEqual(stripe.expired, [first.sessionId]);
   assert.equal((await getDropshipOrderById(db, first.order.id)).status, "expired");
   assert.equal((await getDropshipOrderById(db, second.order.id)).status, "pending");
+});
+
+test("another shopper on the same network never has their checkout closed", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite, { qty_on_hand: 1 });
+  const stripe = fakeStripe();
+  const holdKey = await shopperHoldKey("203.0.113.50", "secret");
+  const alice = await checkoutHoldOwner("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  const bob = await checkoutHoldOwner("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+  const first = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW, holdKey, holdOwner: alice });
+  await assert.rejects(
+    createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW + 1000, holdKey, holdOwner: bob }),
+    (error) => error instanceof DropshipCheckoutError && error.code === "sold_out",
+  );
+  assert.deepEqual(stripe.expired, []);
+  assert.equal((await getDropshipOrderById(db, first.order.id)).status, "pending");
+});
+
+test("a hold released mid-checkout can't be bound to a payable Stripe session", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite, { qty_on_hand: 1 });
+  const stripe = fakeStripe();
+  // Simulate the row being released while Stripe is still creating the session.
+  stripe.checkout.sessions.create = async (params) => {
+    stripe.created.push(params);
+    sqlite.prepare("UPDATE gearswipe_dropship_orders SET status = 'expired'").run();
+    return { id: "cs_test_race", url: "https://checkout.stripe.com/pay/race" };
+  };
+  await assert.rejects(
+    createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW }),
+  );
+  assert.deepEqual(stripe.expired, ["cs_test_race"]);
+});
+
+test("only a well-formed checkout cookie is read", () => {
+  assert.equal(readCheckoutCookie("a=1; gs_checkout=0123456789abcdef0123456789abcdef"), "0123456789abcdef0123456789abcdef");
+  assert.equal(readCheckoutCookie("gs_checkout=../../etc"), null);
+  assert.equal(readCheckoutCookie(null), null);
 });

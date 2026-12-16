@@ -2,7 +2,11 @@ import { getRuntimeEnv } from "@/db";
 import {
   createDropshipCheckoutSession,
   DropshipCheckoutError,
+  CHECKOUT_COOKIE,
+  checkoutHoldOwner,
   isDropshipCheckoutEnabled,
+  newCheckoutCookieValue,
+  readCheckoutCookie,
   shopperHoldKey,
 } from "@/lib/dropship-checkout";
 import type { D1Like } from "@/lib/license-pool";
@@ -59,9 +63,31 @@ export async function POST(request: Request) {
     const stripe = createStripeClient();
     const origin = new URL(request.url).origin;
     const livemode = isLiveSecretKey(getStripeEnv().STRIPE_SECRET_KEY);
-    const holdKey = await shopperHoldKey(request.headers.get("cf-connecting-ip"));
-    const result = await createDropshipCheckoutSession({ db, stripe, gsId, origin, livemode, holdKey });
-    return Response.json({ ok: true, url: result.url, orderId: result.order.id });
+    const runtimeEnv = getRuntimeEnv() as Record<string, unknown> | undefined;
+    const holdSecret = String(runtimeEnv?.AUTH_SECRET ?? process.env.AUTH_SECRET ?? "");
+    const holdKey = await shopperHoldKey(request.headers.get("cf-connecting-ip"), holdSecret);
+    const existingCookie = readCheckoutCookie(request.headers.get("cookie"));
+    const cookieValue = existingCookie ?? newCheckoutCookieValue();
+    const holdOwner = await checkoutHoldOwner(cookieValue);
+    const result = await createDropshipCheckoutSession({
+      db,
+      stripe,
+      gsId,
+      origin,
+      livemode,
+      holdKey,
+      holdOwner,
+    });
+    const response = Response.json({ ok: true, url: result.url, orderId: result.order.id });
+    if (!existingCookie) {
+      // First-party, not readable by page scripts; marks this browser's own
+      // checkouts so a retry frees its earlier hold and nobody else's.
+      response.headers.append(
+        "Set-Cookie",
+        `${CHECKOUT_COOKIE}=${cookieValue}; Path=/api/store; Max-Age=86400; HttpOnly; Secure; SameSite=Lax`,
+      );
+    }
+    return response;
   } catch (error) {
     if (error instanceof DropshipCheckoutError) {
       return Response.json(

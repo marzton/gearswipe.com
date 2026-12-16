@@ -24,7 +24,9 @@ import {
 const TRANSITIONS: Record<InventoryState, InventoryState[]> = {
   imported: ["needs_review", "rejected"],
   needs_review: ["approved", "rejected"],
-  approved: ["pushed_draft", "rejected"],
+  // The store dashboard may list an approved item directly once it passes
+  // every sale gate (lib/admin-store-dashboard.ts listInventoryRecord).
+  approved: ["pushed_draft", "listed", "rejected"],
   pushed_draft: ["listed", "rejected"],
   // Unlisting is a pause, not a rejection: the record goes back to
   // pushed_draft (off /shop) and can be listed again once it passes the
