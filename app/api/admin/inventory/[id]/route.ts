@@ -10,11 +10,14 @@ import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
 import { createD1InventoryStore } from "@/lib/inventory/store";
 import {
   approveRecord,
+  evaluatePushEligibility,
+  markPushedDraft,
   rejectRecord,
   setDropshipEligibility,
   transitionRecord,
 } from "@/lib/inventory/lifecycle";
 import { DROPSHIP_ELIGIBILITY_VALUES, type DropshipEligibility } from "@/lib/inventory/types";
+import { getMedusaAdminConfig, pushMedusaDraft } from "@/lib/inventory/medusa-admin";
 
 export const runtime = "edge";
 
@@ -61,12 +64,70 @@ function isPositiveIntegerCents(value: unknown): value is number {
 }
 
 /**
+ * Push gate (§7) is checked here, same as markPushedDraft checks it again
+ * before writing — the Medusa call only happens if the gate already
+ * passes, so a below-MAP or unapproved record never reaches Medusa at all,
+ * not even as an orphaned draft.
+ */
+async function pushToMedusa(
+  store: ReturnType<typeof createD1InventoryStore>,
+  gsId: string,
+  now: number,
+): Promise<InventoryActionResult> {
+  const record = await store.getRecord(gsId);
+  if (!record) return { ok: false, code: "not_found", message: `Unknown inventory record: ${gsId}` };
+
+  const proposals = await store.listProposals(gsId);
+  const gate = evaluatePushEligibility(record, proposals);
+  if (!gate.eligible) {
+    // evaluatePushEligibility's blockers (e.g. "approved_price_below_map") are a
+    // different string set from InventoryActionResult's InventoryBlocker union
+    // (the /shop-gate reasons) — not reused here, just folded into the message.
+    return { ok: false, code: "blocked", message: `Push blocked: ${gate.blockers.join(", ")}` };
+  }
+
+  const config = getMedusaAdminConfig();
+  if (!config) {
+    return {
+      ok: false,
+      code: "invalid_input",
+      message: "Medusa is not configured (MEDUSA_STORE_ORIGIN / MEDUSA_ADMIN_SECRET_KEY missing).",
+    };
+  }
+
+  // approvedSellingPriceCents is non-null here: evaluatePushEligibility
+  // above already refused a null price (missing_approved_selling_price).
+  const title = (record.gsTitle ?? "").trim() || record.sourceTitle;
+  let medusaProductId: string;
+  try {
+    const pushed = await pushMedusaDraft(config, {
+      gsId,
+      title,
+      description: record.gsDescription ?? record.sourceDescription,
+      approvedSellingPriceCents: record.approvedSellingPriceCents as number,
+      existingMedusaProductId: record.medusaProductId,
+    });
+    medusaProductId = pushed.medusaProductId;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Medusa push failed.";
+    return { ok: false, code: "invalid_input", message };
+  }
+
+  return runLifecycleAction("pushed_draft", () =>
+    markPushedDraft(store, gsId, { medusaProductId, now }),
+  );
+}
+
+/**
  * POST one lifecycle step on an inventory record:
  *   { action: "advance_to_review" }                 imported -> needs_review (mechanical checks passed)
  *   { action: "approve", approvedSellingPriceCents, gsTitle?, gsDescription?, category? }
  *     needs_review -> approved (plan §4; the only writer of the selling price)
  *   { action: "reject", reason }                   -> rejected
  *   { action: "set_eligibility", value, note? }     dropship_eligible (unknown|confirmed|no)
+ *   { action: "push_to_medusa" }                    approved | pushed_draft -> pushed_draft
+ *     (plan §7: creates or updates a Medusa draft product; re-pushing updates
+ *     the same draft, never creates a second one)
  *   { action: "list" }   approved | pushed_draft -> listed (every /shop gate re-checked)
  *   { action: "unlist" } listed -> pushed_draft (off /shop; open orders untouched)
  */
@@ -100,6 +161,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     result = await runLifecycleAction("needs_review", () =>
       transitionRecord(store, id, "needs_review", now),
     );
+  } else if (action === "push_to_medusa") {
+    const store = createD1InventoryStore(d1);
+    result = await pushToMedusa(store, id, now);
   } else if (action === "list") {
     result = await listInventoryRecord(db, id, { now, operator });
   } else if (action === "unlist") {

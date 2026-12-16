@@ -33,6 +33,7 @@ export interface ReviewQueueRow {
   availabilityCheckedAt: number;
   dropshipEligible: string;
   rejectionReason: string | null;
+  medusaProductId: string | null;
   /**
    * Serving path for the record's image, set only once the record is
    * `listed` — /api/store/image's own gate (lib/inventory-images.ts) is
@@ -66,13 +67,15 @@ interface RecordRow {
   availability_checked_at: number;
   dropship_eligible: string;
   rejection_reason: string | null;
+  medusa_product_id: string | null;
 }
 
 const REVIEW_QUEUE_SQL = `
   SELECT gs_id, state, state_changed_at, source_provider, source_id, source_title,
          source_description, source_url, source_evidence_ref, gs_title, gs_description,
          category, dealer_cost_cents, msrp_cents, map_cents, approved_selling_price_cents,
-         qty_on_hand, po_eta_date, availability_checked_at, dropship_eligible, rejection_reason
+         qty_on_hand, po_eta_date, availability_checked_at, dropship_eligible, rejection_reason,
+         medusa_product_id
     FROM inventory_records
    WHERE state != 'rejected' OR state_changed_at > ?
    ORDER BY CASE state
@@ -133,6 +136,7 @@ export async function loadReviewQueueRows(
       availabilityCheckedAt: row.availability_checked_at,
       dropshipEligible: row.dropship_eligible,
       rejectionReason: row.rejection_reason,
+      medusaProductId: row.medusa_product_id,
       imagePath: row.state === "listed" ? inventoryImagePath(row.gs_id, row.source_url) : undefined,
       stale: now - row.availability_checked_at > FRESHNESS_WINDOW_MS,
       signals: signals.get(row.gs_id) ?? emptySignals,
