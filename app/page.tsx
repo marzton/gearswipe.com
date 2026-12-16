@@ -1,29 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { IBM_Plex_Mono, IBM_Plex_Sans, Oswald } from "next/font/google";
 import type { CSSProperties, ReactNode } from "react";
-import { FieldTestSignup } from "../components/field-test-signup";
-
-// Scoped to this route rather than the root layout: the rest of the site still
-// runs on Space Grotesk / Inter, and these three would otherwise preload on
-// every page that does not use them.
-const oswald = Oswald({
-  variable: "--font-oswald",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
-const plexSans = IBM_Plex_Sans({
-  variable: "--font-plex-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-});
-
-const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-});
+import { SiteHeader } from "../components/SiteHeader";
+import { SiteFooter } from "../components/SiteFooter";
 
 export const metadata: Metadata = {
   title: "GearSwipe — Quality survives the swipe.",
@@ -145,39 +123,10 @@ const METHOD_STEPS = [
   "Revisit",
 ];
 
-const FOOTER_LINKS = [
-  { label: "Field Tests", href: "#field-tests" },
-  { label: "Compare", href: "#compare" },
-  { label: "Worth Owning", href: "#worth-owning" },
-  { label: "Heritage", href: "#still-here" },
-  { label: "Under the Surface", href: "#under-the-surface" },
-  { label: "Privacy", href: "/privacy" },
-  { label: "Terms", href: "/terms" },
-];
-
 export default function HomePage() {
   return (
-    <main
-      className={`${oswald.variable} ${plexSans.variable} ${plexMono.variable} ${body} min-h-screen bg-[#F2F0EA] text-[#111111]`}
-    >
-      <header
-        className={`flex items-center justify-between border-b ${LINE} px-6 py-6 sm:px-12`}
-      >
-        <span
-          className={`${display} text-[22px] font-bold uppercase tracking-[-0.01em]`}
-        >
-          GearSwipe
-        </span>
-        <nav
-          className={`${mono} flex flex-wrap items-center gap-x-6 gap-y-2 text-[11px] uppercase tracking-[0.1em] sm:gap-x-8`}
-        >
-          <a className="transition hover:text-[#FF5A1F]" href="#search">Search</a>
-          <a className="transition hover:text-[#FF5A1F]" href="#field-tests">Field Tests</a>
-          <a className="transition hover:text-[#FF5A1F]" href="#compare">Compare</a>
-          <Link className="transition hover:text-[#FF5A1F]" href="/blog">Journal</Link>
-          <Link className="transition hover:text-[#FF5A1F]" href="/shop">Shop</Link>
-        </nav>
-      </header>
+    <main className={`${body} min-h-screen bg-[#F2F0EA] text-[#111111]`}>
+      <SiteHeader />
 
       <section className="px-6 pt-16 sm:px-12">
         <div className="mx-auto max-w-[1240px]">
@@ -430,38 +379,7 @@ export default function HomePage() {
 
       <Rule />
 
-      <footer className="px-6 pb-10 pt-14 sm:px-12">
-        <div className="mx-auto max-w-[1240px]">
-          <div
-            className={`grid items-start gap-12 border-b ${LINE} pb-9 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.5fr)]`}
-          >
-            <div>
-              <p className={`${display} text-xl font-bold uppercase tracking-[-0.01em]`}>
-                GearSwipe
-              </p>
-              <p className="mt-3 max-w-[42ch] text-sm leading-[1.6] text-[#8B8D8F]">
-                Find it. Test it. Keep what lasts.
-              </p>
-            </div>
-            <FieldTestSignup />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-6">
-            <div
-              className={`${mono} flex flex-wrap gap-x-6 gap-y-2 text-[11px] uppercase tracking-[0.06em]`}
-            >
-              {FOOTER_LINKS.map((link) => (
-                <a key={link.href} href={link.href} className="transition hover:text-[#FF5A1F]">
-                  {link.label}
-                </a>
-              ))}
-            </div>
-            <p className={`${mono} text-[10px] uppercase tracking-[0.06em] text-[#8B8D8F]`}>
-              © GearSwipe — Quality survives the swipe.
-            </p>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </main>
   );
 }

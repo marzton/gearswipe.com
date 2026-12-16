@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findStoreProduct } from "../../../lib/store-catalog";
+import { SiteHeader } from "../../../components/SiteHeader";
+import { SiteFooter } from "../../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
 
@@ -21,16 +23,14 @@ export default async function ShopProductPage({
   if (!product) notFound();
 
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
-      <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
-            Gearswipe
-          </Link>
+    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+      <SiteHeader />
+      <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex justify-end py-4">
           <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
             Back to shop
           </Link>
-        </header>
+        </div>
 
         <section className="py-8">
           <div className="flex items-center gap-3">
@@ -119,6 +119,7 @@ export default async function ShopProductPage({
           </div>
         </section>
       </div>
+      <SiteFooter />
     </main>
   );
 }
