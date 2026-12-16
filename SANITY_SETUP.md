@@ -408,6 +408,13 @@ NEXTAUTH_SECRET=your-secret-key
 NEXTAUTH_URL=https://gearswipe.com
 ```
 
+> **Production note:** `.env.local` is for local development only. The
+> deployed Worker reads `EMAIL_FROM` (and the other variables above) from the
+> Cloudflare dashboard — Workers & Pages → gearswipe → Settings → Variables
+> and Secrets. Do **not** add them to `wrangler.toml`: it deliberately has no
+> `[vars]` block, and the dashboard is the single source for production
+> environment variables. See DEPLOYMENT.md § Dashboard Configuration.
+
 ## Step 8: Next.js Pages Integration
 
 Create `app/[slug]/page.tsx`:
