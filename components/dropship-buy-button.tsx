@@ -44,6 +44,9 @@ export function DropshipBuyButton({ productId, label }: { productId: string; lab
       >
         {busy ? "Starting…" : label}
       </button>
+      <p className="text-xs text-[#5f5f59]">
+        Ships in 3 business days · <a href="/returns" className="underline">30-day returns</a>
+      </p>
       {message ? (
         <p className="text-sm text-[#5f5f59]" role="alert">
           {message}

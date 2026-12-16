@@ -49,9 +49,9 @@ const routes: MailRoute[] = [
   {
     workspace: "Gearswipe",
     formType: "support",
-    alias: "orders@gearswipe.com",
+    alias: "support@gearswipe.com",
     from: "no-reply@gearswipe.com",
-    to: ["orders@gearswipe.com", "ops@gearswipe.com"],
+    to: ["support@gearswipe.com", "ops@gearswipe.com"],
     cc: ["rmarston@rmarston.com"],
     subjectPrefix: "[Gearswipe support]",
     notes: "Cart checkout requests and purchase follow-up.",

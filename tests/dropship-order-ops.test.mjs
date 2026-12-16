@@ -35,7 +35,7 @@ const migrations = [
 
 // 2026-12-15 15:00 Eastern.
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
-const SITE = { siteOrigin: "https://gearswipe.com", supportEmail: "orders@gearswipe.com" };
+const SITE = { siteOrigin: "https://gearswipe.com", supportEmail: "support@gearswipe.com" };
 const ADMIN = { adminOrdersUrl: "https://gearswipe.com/admin/orders" };
 
 function createDb() {
@@ -170,7 +170,7 @@ test("dispute: order found by payment intent, recorded, owner alerted once", asy
 
   assert.equal(calls.length, 1);
   const mail = calls[0];
-  assert.ok(Array.isArray(mail.to) && mail.to.includes("orders@gearswipe.com"));
+  assert.ok(Array.isArray(mail.to) && mail.to.includes("support@gearswipe.com"));
   assert.match(mail.subject, /^\[TEST\] Dispute opened on order GS-/);
   assert.match(mail.text, /Amount disputed: \$250\.00/);
   assert.match(mail.text, /Reason: product not received/);
@@ -310,7 +310,7 @@ test("delay: buyer told once per date; a new date re-notifies", async () => {
 
   const mail = calls[0];
   assert.equal(mail.to, "buyer@example.com");
-  assert.equal(mail.replyTo, "orders@gearswipe.com");
+  assert.equal(mail.replyTo, "support@gearswipe.com");
   assert.match(mail.subject, /^\[TEST\] Your GearSwipe order GS-.* is delayed$/);
   assert.match(mail.text, /ship by Tuesday, December 22, 2026/);
   assert.match(mail.text, /reply to this email and ask us to cancel/);

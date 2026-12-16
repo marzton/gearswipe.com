@@ -107,7 +107,10 @@ export default async function ShopPage({ searchParams }: {
                 </Link>
                 .
               </p>
-              <p className="mt-4 flex gap-4 text-sm text-gs-ink">
+              <p className="mt-4 flex flex-wrap gap-4 text-sm text-gs-ink">
+                <Link href="/faq">FAQ</Link>
+                <Link href="/shipping">Shipping</Link>
+                <Link href="/returns">Returns</Link>
                 <Link href="/privacy">Privacy</Link>
                 <Link href="/terms">Terms</Link>
                 <Link href="/accessibility">Accessibility</Link>

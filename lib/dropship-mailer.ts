@@ -1,7 +1,7 @@
 import type { MailSender } from "./dropship-notifications.ts";
 import { sendEmail } from "./email-service.ts";
 
-export const DROPSHIP_SUPPORT_EMAIL = "orders@gearswipe.com";
+export const DROPSHIP_SUPPORT_EMAIL = "support@gearswipe.com";
 
 /**
  * A MailSender backed by Resend (lib/email-service.ts). sendEmail has no

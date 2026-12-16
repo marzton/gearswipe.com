@@ -278,7 +278,7 @@ for (const [label, sendFn, col, opts] of senders) {
     const msg = calls[0];
     assert.ok(msg.subject && msg.html && msg.text);
     if (label === "operator") {
-      assert.deepEqual(msg.to, ["orders@gearswipe.com", "ops@gearswipe.com"]);
+      assert.deepEqual(msg.to, ["support@gearswipe.com", "ops@gearswipe.com"]);
       assert.deepEqual(msg.cc, ["rmarston@rmarston.com"]);
       assert.equal(msg.from, "no-reply@gearswipe.com");
     } else {

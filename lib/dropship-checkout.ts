@@ -263,6 +263,13 @@ export function buildDropshipSessionParams(input: {
     // No coupon or promotion code box, ever: the price is the database price.
     // Any total Stripe reports that differs is flagged by paymentMismatch().
     allow_promotion_codes: false,
+    // Shown under Stripe's Pay button so the policy is in front of the buyer.
+    custom_text: {
+      submit: {
+        message:
+          "Ships within 3 business days. 30-day returns; returns not for a defect have a 15% restocking fee. Full policies: gearswipe.com/returns and gearswipe.com/shipping.",
+      },
+    },
     ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
     expires_at: input.sessionExpiresAt,
     line_items: [
