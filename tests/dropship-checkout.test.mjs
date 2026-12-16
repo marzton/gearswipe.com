@@ -15,6 +15,7 @@ import {
   getDropshipOrderById,
   isDropshipCheckoutEnabled,
   paymentMismatch,
+  DROPSHIP_TAX_CODE,
   shopperHoldKey,
   checkoutHoldOwner,
   holdNetwork,
@@ -33,6 +34,7 @@ const migrations = [
   "0014_dropship_order_notifications.sql",
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
+  "0017_dropship_order_tax.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -552,4 +554,52 @@ test("only a well-formed checkout cookie is read", () => {
   assert.equal(readCheckoutCookie("a=1; gs_checkout=0123456789abcdef0123456789abcdef"), "0123456789abcdef0123456789abcdef");
   assert.equal(readCheckoutCookie("gs_checkout=../../etc"), null);
   assert.equal(readCheckoutCookie(null), null);
+});
+
+test("with Stripe Tax on, checkout adds tax on top of the database price", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite);
+  const stripe = fakeStripe();
+  await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW, automaticTax: true });
+  const params = stripe.created[0];
+  assert.deepEqual(params.automatic_tax, { enabled: true });
+  assert.equal(params.line_items[0].price_data.unit_amount, 25000);
+  assert.equal(params.line_items[0].price_data.tax_behavior, "exclusive");
+  assert.equal(params.line_items[0].price_data.product_data.tax_code, DROPSHIP_TAX_CODE);
+  assert.deepEqual(params.shipping_address_collection.allowed_countries, ["US"]);
+
+  const fresh = createDb();
+  const off = fakeStripe();
+  const second = insertRecord(fresh.sqlite);
+  await createDropshipCheckoutSession({ db: fresh.db, stripe: off, gsId: second.gs_id, origin: "https://x", now: NOW });
+  assert.equal(off.created[0].automatic_tax, undefined);
+  assert.equal(off.created[0].line_items[0].price_data.tax_behavior, undefined);
+});
+
+test("a taxed payment records the tax and total and raises no price warning", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite);
+  const stripe = fakeStripe();
+  const { order } = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW, automaticTax: true });
+  const result = await recordPaidDropshipSession(
+    db,
+    {
+      id: order.stripe_session_id,
+      payment_status: "paid",
+      amount_subtotal: 25000,
+      amount_total: 27156,
+      total_details: { amount_tax: 2156 },
+      currency: "usd",
+      metadata: { gearswipe_dropship_order_id: order.id },
+    },
+    NOW,
+  );
+  assert.equal(result.status, "paid");
+  assert.equal(result.paymentWarning, null);
+  const stored = await getDropshipOrderById(db, order.id);
+  assert.equal(stored.tax_cents, 2156);
+  assert.equal(stored.total_cents, 27156);
+  assert.equal(stored.amount_cents, 25000);
+  // Without a subtotal, tax is taken off the total before comparing.
+  assert.equal(paymentMismatch({ amount_cents: 25000, currency: "usd" }, { amount_total: 27156, total_details: { amount_tax: 2156 } }), null);
 });

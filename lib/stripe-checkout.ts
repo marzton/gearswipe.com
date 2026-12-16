@@ -89,6 +89,19 @@ export function isStripeLiveModeEnabled(): boolean {
   return typeof value === "string" && value.trim() === "1";
 }
 
+/**
+ * Stripe Tax at checkout: on only when STRIPE_TAX_ENABLED is exactly "1".
+ * Turn it on after the Stripe account's tax settings (head office address)
+ * and at least one tax registration are in place, or Checkout refuses it.
+ */
+export function isStripeTaxEnabled(): boolean {
+  const runtimeEnv = (
+    globalThis as typeof globalThis & { __GEARSWIPE_ENV__?: Record<string, unknown> }
+  ).__GEARSWIPE_ENV__;
+  const value = runtimeEnv?.STRIPE_TAX_ENABLED ?? process.env.STRIPE_TAX_ENABLED;
+  return typeof value === "string" && value.trim() === "1";
+}
+
 /** True for a live secret or restricted key (sk_live_ / rk_live_). */
 export function isLiveSecretKey(secretKey: string | null | undefined): boolean {
   return typeof secretKey === "string" && LIVE_KEY_PATTERN.test(secretKey.trim());

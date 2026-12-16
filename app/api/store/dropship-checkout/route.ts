@@ -14,6 +14,7 @@ import {
   createStripeClient,
   getStripeEnv,
   isLiveSecretKey,
+  isStripeTaxEnabled,
   StripeCheckoutError,
 } from "@/lib/stripe-checkout";
 
@@ -77,6 +78,7 @@ export async function POST(request: Request) {
       livemode,
       holdKey,
       holdOwner,
+      automaticTax: isStripeTaxEnabled(),
     });
     const response = Response.json({ ok: true, url: result.url, orderId: result.order.id });
     if (!existingCookie) {

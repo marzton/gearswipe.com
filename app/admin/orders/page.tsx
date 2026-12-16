@@ -182,7 +182,12 @@ export default async function AdminOrdersPage({
                     </div>
                     <div>
                       <dt className="text-xs text-[#5f5f59]">Amount</dt>
-                      <dd>{formatAmount(order.amount_cents, order.currency)}</dd>
+                      <dd>
+                        {formatAmount(order.total_cents ?? order.amount_cents, order.currency)}
+                        {typeof order.tax_cents === "number" && order.tax_cents > 0
+                          ? ` (incl. ${formatAmount(order.tax_cents, order.currency)} tax)`
+                          : ""}
+                      </dd>
                     </div>
                     <div>
                       <dt className="text-xs text-[#5f5f59]">Supplier SKU</dt>

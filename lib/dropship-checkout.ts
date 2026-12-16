@@ -124,6 +124,9 @@ export type DropshipOrderRow = {
   paid_at: number | null;
   /** 1 for a live Stripe session, 0 for test; set when the session is created. */
   livemode?: number | null;
+  /** Sales tax Stripe Tax added, and price + tax; null before tax was on. */
+  tax_cents?: number | null;
+  total_cents?: number | null;
 };
 
 function productName(row: DropshipProductRow): string {
@@ -237,12 +240,18 @@ async function markPendingExpired(db: D1Like, id: string, now: number): Promise<
   return result.meta?.changes ?? 0;
 }
 
+/** Stripe's tax code for general tangible goods. */
+export const DROPSHIP_TAX_CODE = "txcd_99999999";
+
 export function buildDropshipSessionParams(input: {
   product: DropshipProductRow;
   orderId: string;
   origin: string;
   sessionExpiresAt: number;
+  /** Add sales tax with Stripe Tax, based on the shipping address. */
+  automaticTax?: boolean;
 }): Stripe.Checkout.SessionCreateParams {
+  const automaticTax = input.automaticTax === true;
   const { product, orderId, origin } = input;
   const description = (product.gs_description ?? "").trim();
   return {
@@ -254,6 +263,7 @@ export function buildDropshipSessionParams(input: {
     // No coupon or promotion code box, ever: the price is the database price.
     // Any total Stripe reports that differs is flagged by paymentMismatch().
     allow_promotion_codes: false,
+    ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
     expires_at: input.sessionExpiresAt,
     line_items: [
       {
@@ -261,8 +271,11 @@ export function buildDropshipSessionParams(input: {
         price_data: {
           currency: "usd",
           unit_amount: product.approved_selling_price_cents,
+          // With Stripe Tax, tax is added on top of the listed price.
+          ...(automaticTax ? { tax_behavior: "exclusive" as const } : {}),
           product_data: {
             name: productName(product),
+            ...(automaticTax ? { tax_code: DROPSHIP_TAX_CODE } : {}),
             ...(description ? { description: description.slice(0, 500) } : {}),
           },
         },
@@ -415,6 +428,8 @@ export async function createDropshipCheckoutSession(input: {
   holdKey?: string | null;
   /** Hash of this browser's checkout cookie (see checkoutHoldOwner). */
   holdOwner?: string | null;
+  /** Add sales tax with Stripe Tax (see isStripeTaxEnabled). */
+  automaticTax?: boolean;
 }): Promise<DropshipCheckoutResult> {
   const now = input.now ?? Date.now();
   const product = await findDropshipProduct(input.db, input.gsId);
@@ -472,6 +487,7 @@ export async function createDropshipCheckoutSession(input: {
         orderId: order.id,
         origin: input.origin,
         sessionExpiresAt: Math.ceil(now / 1000) + DROPSHIP_SESSION_TTL_MINUTES * 60 + 60,
+        automaticTax: input.automaticTax === true,
       }),
     );
   } catch (error) {
@@ -523,6 +539,8 @@ export type DropshipWebhookSession = {
   payment_status?: string | null;
   payment_intent?: string | { id: string } | null;
   amount_total?: number | null;
+  amount_subtotal?: number | null;
+  total_details?: { amount_tax?: number | null } | null;
   currency?: string | null;
   livemode?: boolean | null;
   metadata?: { gearswipe_dropship_order_id?: string | null } | null;
@@ -611,7 +629,8 @@ export async function recordPaidDropshipSession(
       `UPDATE gearswipe_dropship_orders
           SET status = 'paid', paid_at = ?, updated_at = ?,
               buyer_email = ?, buyer_name = ?, shipping_json = ?,
-              stripe_payment_intent = ?, livemode = ?
+              stripe_payment_intent = ?, livemode = ?,
+              tax_cents = ?, total_cents = ?
         WHERE id = ? AND status IN ('pending', 'expired')`,
     )
     .bind(
@@ -622,6 +641,8 @@ export async function recordPaidDropshipSession(
       shipping ? JSON.stringify({ name: shipping.name ?? null, address: shipping.address ?? null, phone }) : null,
       paymentIntent,
       livemode ? 1 : 0,
+      typeof session.total_details?.amount_tax === "number" ? session.total_details.amount_tax : null,
+      typeof session.amount_total === "number" ? session.amount_total : null,
       order.id,
     )
     .run();
@@ -641,16 +662,24 @@ export async function recordPaidDropshipSession(
  */
 export function paymentMismatch(
   order: { amount_cents: number; currency: string },
-  session: Pick<DropshipWebhookSession, "amount_total" | "currency">,
+  session: Pick<DropshipWebhookSession, "amount_total" | "amount_subtotal" | "total_details" | "currency">,
 ): string | null {
   const problems: string[] = [];
+  // Compare the price before tax: sales tax is added on top by Stripe Tax.
+  const tax = typeof session.total_details?.amount_tax === "number" ? session.total_details.amount_tax : 0;
+  const beforeTax =
+    typeof session.amount_subtotal === "number"
+      ? session.amount_subtotal
+      : typeof session.amount_total === "number"
+        ? session.amount_total - tax
+        : null;
   const currency = (session.currency ?? "").toLowerCase();
   if (currency && currency !== order.currency.toLowerCase()) {
     problems.push(`Stripe collected ${currency.toUpperCase()}, but the order is in ${order.currency.toUpperCase()}.`);
   }
-  if (typeof session.amount_total === "number" && session.amount_total !== order.amount_cents) {
+  if (beforeTax !== null && beforeTax !== order.amount_cents) {
     problems.push(
-      `Stripe collected ${session.amount_total} cents, but the order's price is ${order.amount_cents} cents.`,
+      `Stripe charged ${beforeTax} cents before tax, but the order's price is ${order.amount_cents} cents.`,
     );
   }
   return problems.length ? problems.join(" ") : null;

@@ -30,6 +30,7 @@ const migrations = [
   "0014_dropship_order_notifications.sql",
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
+  "0017_dropship_order_tax.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 // 2026-12-15 15:00 Eastern.

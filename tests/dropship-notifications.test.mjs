@@ -24,6 +24,7 @@ const migrations = [
   "0014_dropship_order_notifications.sql",
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
+  "0017_dropship_order_tax.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -333,4 +334,19 @@ test("operator notice still sends without a buyer email", async () => {
   const { send, calls } = fakeSender();
   assert.equal(await sendOperatorOrderNotice(db, order, send, { ...ADMIN, now: NOW }), "sent");
   assert.equal(calls.length, 1);
+});
+
+test("a taxed order's receipt shows price, sales tax and the total paid", () => {
+  const order = makeOrder({ livemode: 1, amount_cents: 25000, tax_cents: 2156, total_cents: 27156 });
+  const receipt = buildBuyerConfirmationEmail(order, SITE);
+  assert.match(receipt.text, /Item price: \$250\.00/);
+  assert.match(receipt.text, /Sales tax: \$21\.56/);
+  assert.match(receipt.text, /Amount paid: \$271\.56/);
+  assert.match(receipt.html, /Sales tax/);
+  const owner = buildOperatorOrderEmail(order, ADMIN);
+  assert.match(owner.text, /Amount paid: \$271\.56/);
+  assert.match(owner.text, /Sales tax collected \(included above\): \$21\.56/);
+  const untaxed = buildBuyerConfirmationEmail(makeOrder({ livemode: 1, amount_cents: 25000 }), SITE);
+  assert.doesNotMatch(untaxed.text, /Sales tax/);
+  assert.match(untaxed.text, /Amount paid: \$250\.00/);
 });

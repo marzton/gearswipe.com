@@ -300,6 +300,19 @@ function supportLineHtml(supportEmail: string): string {
 // Email builders
 // ---------------------------------------------------------------------------
 
+/** What the buyer actually paid: price plus any sales tax. */
+export function paidCents(order: { amount_cents: number; total_cents?: number | null }): number {
+  return typeof order.total_cents === "number" ? order.total_cents : order.amount_cents;
+}
+
+/** "$21.75" when Stripe Tax added sales tax to the order, otherwise null. */
+function taxLine(order: { tax_cents?: number | null; currency: string }): string | null {
+  return typeof order.tax_cents === "number" && order.tax_cents > 0
+    ? formatMoney(order.tax_cents, order.currency)
+    : null;
+}
+
+
 export function buildOperatorOrderEmail(
   order: DropshipNotificationOrder,
   opts: { adminOrdersUrl: string; paymentWarning?: string | null },
@@ -308,7 +321,7 @@ export function buildOperatorOrderEmail(
   const num = orderNumber(order);
   const banner = isTestOrder(order) ? OPERATOR_TEST_BANNER : null;
   const provider = order.source_provider;
-  const paid = formatMoney(order.amount_cents, order.currency);
+  const paid = formatMoney(paidCents(order), order.currency);
   const shipTo = shipToLines(order, true);
   const shipToOrNone = shipTo.length ? shipTo : ["(no shipping address recorded)"];
   const session = order.stripe_session_id ?? "unknown";
@@ -325,6 +338,7 @@ export function buildOperatorOrderEmail(
     `Supplier SKU: ${order.source_sku}`,
     `Quantity: ${order.quantity}`,
     `Amount paid: ${paid}`,
+    ...(taxLine(order) ? [`Sales tax collected (included above): ${taxLine(order)}`] : []),
     `Buyer email: ${order.buyer_email ?? "(none)"}`,
     `Stripe session: ${session}`,
     "",
@@ -346,6 +360,9 @@ export function buildOperatorOrderEmail(
         ["Supplier SKU", escapeHtml(order.source_sku)],
         ["Quantity", escapeHtml(order.quantity)],
         ["Amount paid", escapeHtml(paid)],
+        ...(taxLine(order)
+          ? ([["Sales tax collected (included above)", escapeHtml(taxLine(order) ?? "")]] as Array<[string, string]>)
+          : []),
         ["Buyer email", escapeHtml(order.buyer_email ?? "(none)")],
         ["Stripe session", escapeHtml(session)],
         ["Ship to", linesHtml(shipToOrNone)],
@@ -363,7 +380,7 @@ export function buildBuyerConfirmationEmail(
 ): BuiltEmail {
   const num = orderNumber(order);
   const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
-  const paid = formatMoney(order.amount_cents, order.currency);
+  const paid = formatMoney(paidCents(order), order.currency);
   const shipTo = shipToLines(order, false);
   const name = firstName(order);
   const greeting = name ? `Hi ${name},` : "Hi,";
@@ -374,6 +391,7 @@ export function buildBuyerConfirmationEmail(
     "Your order ships directly from our supplier's warehouse. We'll email you tracking as soon as it's on its way.";
 
   const booster = isSignalBooster(order.product_name);
+  const tax = taxLine(order);
 
   const subject = subjectFor(order, `Your GearSwipe order ${num}`);
 
@@ -385,6 +403,7 @@ export function buildBuyerConfirmationEmail(
     `Order number: ${num}`,
     `Item: ${order.product_name}`,
     `Quantity: ${order.quantity}`,
+    ...(tax ? [`Item price: ${formatMoney(order.amount_cents, order.currency)}`, `Sales tax: ${tax}`] : []),
     `Amount paid: ${paid}`,
     ...(shipTo.length ? ["", "Shipping to:", ...shipTo] : []),
     "",
@@ -401,6 +420,12 @@ export function buildBuyerConfirmationEmail(
     ["Order number", escapeHtml(num)],
     ["Item", escapeHtml(order.product_name)],
     ["Quantity", escapeHtml(order.quantity)],
+    ...(tax
+      ? ([
+          ["Item price", escapeHtml(formatMoney(order.amount_cents, order.currency))],
+          ["Sales tax", escapeHtml(tax)],
+        ] as Array<[string, string]>)
+      : []),
     ["Amount paid", escapeHtml(paid)],
   ];
   if (shipTo.length) rows.push(["Shipping to", linesHtml(shipTo)]);
@@ -488,7 +513,7 @@ export function buildCancelledEmail(
   const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
   const name = firstName(order);
   const greeting = name ? `Hi ${name},` : "Hi,";
-  const paid = formatMoney(order.amount_cents, order.currency);
+  const paid = formatMoney(paidCents(order), order.currency);
 
   const subject = subjectFor(order, `Your GearSwipe order ${num} has been cancelled`);
 
@@ -552,7 +577,7 @@ export function buildDelayEmail(
   const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
   const name = firstName(order);
   const greeting = name ? `Hi ${name},` : "Hi,";
-  const paid = formatMoney(order.amount_cents, order.currency);
+  const paid = formatMoney(paidCents(order), order.currency);
   const newDate = formatShipDate(order.promised_ship_date ?? "");
 
   const subject = subjectFor(order, `Your GearSwipe order ${num} is delayed`);
