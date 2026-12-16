@@ -8,8 +8,9 @@ import { AdminReviewQueueActions } from "@/components/admin-review-queue-actions
 // the Phase 1 review queue (docs/INVENTORY-MANAGER-PLAN.md §8): every
 // non-rejected inventory record, source evidence beside the GearSwipe
 // fields, curation signals, and the approve/reject/eligibility actions.
-// Pushing to Medusa (plan §7) is not wired here yet — that's the one
-// documented gap (see lib/inventory/lifecycle.ts markPushedDraft).
+// Pushing to Medusa (plan §7) requires MEDUSA_STORE_ORIGIN and
+// MEDUSA_ADMIN_SECRET_KEY to be set (see lib/inventory/medusa-admin.ts); the
+// push button reports "not configured" clearly when they aren't.
 export const dynamic = "force-dynamic";
 export const metadata = { robots: { index: false, follow: false } };
 
@@ -111,8 +112,8 @@ export default async function ProductsPage() {
       <div>
         <h1 className="text-3xl font-bold">Products</h1>
         <p className="mt-1 text-sm text-[#5f5f59]">
-          Supplier intake → review → approval, per docs/INVENTORY-MANAGER-PLAN.md. Nothing here reaches
-          Medusa or /shop without an explicit approve, then list, step.
+          Supplier intake → review → approval → Medusa draft → list, per docs/INVENTORY-MANAGER-PLAN.md.
+          Nothing here reaches Medusa or /shop without an explicit operator step at each stage.
         </p>
         <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs uppercase tracking-[0.1em] text-[#8b8d8f]">
           {Object.entries(STATE_LABELS).map(([state, label]) =>
@@ -177,6 +178,9 @@ export default async function ProductsPage() {
                       <span className="block text-xs text-[#8b8d8f]">
                         since {formatDate(row.stateChangedAt)}
                       </span>
+                      {row.medusaProductId ? (
+                        <span className="block text-xs text-[#8b8d8f]">Medusa: {row.medusaProductId}</span>
+                      ) : null}
                     </td>
                     <td className="p-2 text-right">{formatCents(row.dealerCostCents)}</td>
                     <td className="p-2 text-right">
@@ -235,7 +239,10 @@ export default async function ProductsPage() {
             <strong>PnL</strong> — (revenue − dealer cost × units) on sold orders, using the record&apos;s
             <em> current</em> dealer cost. Not an accounting figure if cost has changed since a past sale.
           </li>
-          <li>Pushing an approved record to Medusa is not wired up yet — approve/list stop at GearSwipe&apos;s own records.</li>
+          <li>
+            Pushing to Medusa creates a <strong>draft</strong> product (never published, never public) and
+            records its id. Re-pushing updates the same draft — it never creates a second one.
+          </li>
         </ul>
       </div>
     </main>

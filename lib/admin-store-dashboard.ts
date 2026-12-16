@@ -377,6 +377,7 @@ export type InventoryActionCode =
   | "approved"
   | "rejected"
   | "eligibility_set"
+  | "pushed_draft"
   | "not_found"
   | "invalid_transition"
   | "blocked"

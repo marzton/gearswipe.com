@@ -82,6 +82,10 @@ export function AdminReviewQueueActions({ gsId, title, state, dropshipEligible, 
     void post({ action: "advance_to_review" });
   }
 
+  function onPushToMedusa() {
+    void post({ action: "push_to_medusa" });
+  }
+
   // Mirrors lib/inventory/lifecycle.ts TRANSITIONS exactly — a button that
   // posts an action the lifecycle table doesn't allow only ever surfaces as
   // a confusing "always fails" error, never a crash, but it's still wrong.
@@ -90,6 +94,9 @@ export function AdminReviewQueueActions({ gsId, title, state, dropshipEligible, 
   const canAdvance = state === "imported" || state === "rejected";
   const canApprove = state === "needs_review";
   const canReject = state !== "rejected" && state !== "listed";
+  // approved -> pushed_draft is a create; pushed_draft -> pushed_draft is a
+  // re-push (updates the same Medusa draft, per evaluatePushEligibility).
+  const canPush = state === "approved" || state === "pushed_draft";
 
   return (
     <div className="space-y-2">
@@ -122,6 +129,11 @@ export function AdminReviewQueueActions({ gsId, title, state, dropshipEligible, 
           {canApprove ? (
             <button type="button" className={buttonClass} disabled={busy} onClick={() => setApproving(true)}>
               Approve
+            </button>
+          ) : null}
+          {canPush ? (
+            <button type="button" className={quietButtonClass} disabled={busy} onClick={onPushToMedusa}>
+              {state === "pushed_draft" ? "Re-push to Medusa" : "Push to Medusa"}
             </button>
           ) : null}
           <button
