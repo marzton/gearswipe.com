@@ -137,7 +137,7 @@ export default function CheckoutSuccessPage() {
 
             {state.kind === "dropship" && state.tracking ? (
               <p className="text-sm leading-7 text-[#5f5f59]">
-                Tracking ({state.tracking.carrier.toUpperCase()}):{" "}
+                Tracking ({state.tracking.carrier}):{" "}
                 {state.tracking.url ? (
                   <a href={state.tracking.url} target="_blank" rel="noreferrer" className="font-medium text-[#111111] underline">
                     {state.tracking.number}

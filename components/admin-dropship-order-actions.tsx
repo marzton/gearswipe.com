@@ -8,8 +8,30 @@ type Props = {
   orderLabel: string;
   status: string;
   currentCarrier?: string | null;
+  currentCarrierLabel?: string | null;
   currentTracking?: string | null;
+  promisedShipDate?: string | null;
 };
+
+const RESEND_OPTIONS: Array<{ value: string; label: string; statuses: string[] }> = [
+  {
+    value: "receipt",
+    label: "Buyer receipt",
+    statuses: ["paid", "ordered_with_supplier", "shipped", "refunded", "cancelled"],
+  },
+  {
+    value: "owner",
+    label: "Owner order notice",
+    statuses: ["paid", "ordered_with_supplier", "shipped", "refunded", "cancelled"],
+  },
+  { value: "shipped", label: "Buyer shipped notice", statuses: ["shipped"] },
+  { value: "cancelled", label: "Buyer cancellation notice", statuses: ["cancelled", "refunded"] },
+];
+
+/** Today in US Eastern time, YYYY-MM-DD (the date input's min). */
+function easternToday(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+}
 
 const CARRIERS = [
   { value: "ups", label: "UPS" },
@@ -31,7 +53,9 @@ export function AdminDropshipOrderActions({
   orderLabel,
   status,
   currentCarrier,
+  currentCarrierLabel,
   currentTracking,
+  promisedShipDate,
 }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -39,15 +63,26 @@ export function AdminDropshipOrderActions({
   const [notice, setNotice] = useState<string | null>(null);
   const [supplierRef, setSupplierRef] = useState("");
   const [carrier, setCarrier] = useState(currentCarrier ?? "ups");
+  const [carrierName, setCarrierName] = useState(currentCarrierLabel ?? "");
   const [tracking, setTracking] = useState(currentTracking ?? "");
   const [reason, setReason] = useState("");
+  const [shipDate, setShipDate] = useState(promisedShipDate ?? "");
+  const [delayNote, setDelayNote] = useState("");
+  const resendOptions = RESEND_OPTIONS.filter((option) => option.statuses.includes(status));
+  const [resendChoice, setResendChoice] = useState(resendOptions[0]?.value ?? "");
+  // The status can change after a refresh; fall back to an email that fits it.
+  const resendWhich = resendOptions.some((o) => o.value === resendChoice)
+    ? resendChoice
+    : resendOptions[0]?.value ?? "";
 
   const canOrder = status === "paid";
   const canShip = status === "paid" || status === "ordered_with_supplier" || status === "shipped";
   const canCancel = status === "paid" || status === "ordered_with_supplier";
-  if (!canOrder && !canShip && !canCancel) return null;
+  const canDelay = status === "paid" || status === "ordered_with_supplier";
+  const canResend = resendOptions.length > 0;
+  if (!canOrder && !canShip && !canCancel && !canDelay && !canResend) return null;
 
-  async function post(payload: Record<string, unknown>) {
+  async function post(payload: Record<string, unknown>, recipient: "buyer" | "owner" = "buyer") {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -65,11 +100,12 @@ export function AdminDropshipOrderActions({
         return;
       }
       if (data.email) {
+        const who = recipient === "owner" ? "Owner" : "Buyer";
         const emailText: Record<string, string> = {
-          sent: "Buyer email sent.",
-          already_sent: "Buyer was already emailed for this step.",
-          failed: "Saved, but the buyer email failed to send.",
-          no_recipient: "Saved. No buyer email on file, so no email was sent.",
+          sent: `${who} email sent.`,
+          already_sent: `${who} was already emailed for this step.`,
+          failed: `Saved, but the ${who.toLowerCase()} email failed to send. Try Resend.`,
+          no_recipient: `Saved. No ${who.toLowerCase()} email address on file, so no email was sent.`,
         };
         setNotice(emailText[data.email] ?? null);
       }
@@ -88,7 +124,30 @@ export function AdminDropshipOrderActions({
 
   function onShipped(event: FormEvent) {
     event.preventDefault();
-    void post({ action: "shipped", carrier, trackingNumber: tracking });
+    void post({
+      action: "shipped",
+      carrier,
+      trackingNumber: tracking,
+      ...(carrier === "other" ? { carrierName: carrierName.trim() } : {}),
+    });
+  }
+
+  function onDelay(event: FormEvent) {
+    event.preventDefault();
+    const question =
+      shipDate === promisedShipDate
+        ? `${orderLabel} already has ${shipDate} as its ship date; the buyer was told once. Save again?`
+        : `Email the buyer of ${orderLabel} that it's delayed to ${shipDate}, with the option to cancel for a full refund?`;
+    if (!window.confirm(question)) return;
+    void post({ action: "delay", newShipDate: shipDate, note: delayNote.trim() || undefined });
+  }
+
+  function onResend(event: FormEvent) {
+    event.preventDefault();
+    const option = RESEND_OPTIONS.find((o) => o.value === resendWhich);
+    if (!option) return;
+    if (!window.confirm(`Send the ${option.label.toLowerCase()} for ${orderLabel} again?`)) return;
+    void post({ action: "resend", email: option.value }, option.value === "owner" ? "owner" : "buyer");
   }
 
   function onCancel(refund: boolean) {
@@ -135,6 +194,19 @@ export function AdminDropshipOrderActions({
               ))}
             </select>
           </label>
+          {carrier === "other" ? (
+            <label>
+              <span className="block text-xs text-[#5f5f59]">Carrier name</span>
+              <input
+                className={inputClass}
+                value={carrierName}
+                maxLength={100}
+                required
+                placeholder="e.g. OnTrac"
+                onChange={(event) => setCarrierName(event.target.value)}
+              />
+            </label>
+          ) : null}
           <label className="min-w-[12rem] flex-1">
             <span className="block text-xs text-[#5f5f59]">Tracking number</span>
             <input
@@ -170,6 +242,56 @@ export function AdminDropshipOrderActions({
             Cancel and refund
           </button>
         </div>
+      ) : null}
+
+      {canDelay ? (
+        <form onSubmit={onDelay} className="flex flex-wrap items-end gap-2">
+          <label>
+            <span className="block text-xs text-[#5f5f59]">New ship date</span>
+            <input
+              type="date"
+              className={inputClass}
+              value={shipDate}
+              min={easternToday()}
+              required
+              onChange={(event) => setShipDate(event.target.value)}
+            />
+          </label>
+          <label className="min-w-[12rem] flex-1">
+            <span className="block text-xs text-[#5f5f59]">Delay note (optional, internal)</span>
+            <input
+              className={inputClass}
+              value={delayNote}
+              maxLength={500}
+              onChange={(event) => setDelayNote(event.target.value)}
+            />
+          </label>
+          <button type="submit" className={quietButtonClass} disabled={busy}>
+            Send delay notice
+          </button>
+        </form>
+      ) : null}
+
+      {canResend ? (
+        <form onSubmit={onResend} className="flex flex-wrap items-end gap-2">
+          <label>
+            <span className="block text-xs text-[#5f5f59]">Resend email</span>
+            <select
+              className={inputClass}
+              value={resendWhich}
+              onChange={(event) => setResendChoice(event.target.value)}
+            >
+              {resendOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" className={quietButtonClass} disabled={busy || !resendWhich}>
+            Resend
+          </button>
+        </form>
       ) : null}
 
       {error ? <p className="text-sm text-[#b42318]" role="alert">{error}</p> : null}

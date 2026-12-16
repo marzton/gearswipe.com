@@ -3,9 +3,15 @@ import {
   createDropshipCheckoutSession,
   DropshipCheckoutError,
   isDropshipCheckoutEnabled,
+  shopperHoldKey,
 } from "@/lib/dropship-checkout";
 import type { D1Like } from "@/lib/license-pool";
-import { createStripeClient, StripeCheckoutError } from "@/lib/stripe-checkout";
+import {
+  createStripeClient,
+  getStripeEnv,
+  isLiveSecretKey,
+  StripeCheckoutError,
+} from "@/lib/stripe-checkout";
 
 export const runtime = "edge";
 
@@ -15,6 +21,7 @@ const STATUS_BY_CODE: Record<DropshipCheckoutError["code"], number> = {
   product_not_eligible: 400,
   stock_check_stale: 503,
   sold_out: 409,
+  too_many_holds: 429,
 };
 
 /**
@@ -51,7 +58,9 @@ export async function POST(request: Request) {
   try {
     const stripe = createStripeClient();
     const origin = new URL(request.url).origin;
-    const result = await createDropshipCheckoutSession({ db, stripe, gsId, origin });
+    const livemode = isLiveSecretKey(getStripeEnv().STRIPE_SECRET_KEY);
+    const holdKey = await shopperHoldKey(request.headers.get("cf-connecting-ip"));
+    const result = await createDropshipCheckoutSession({ db, stripe, gsId, origin, livemode, holdKey });
     return Response.json({ ok: true, url: result.url, orderId: result.order.id });
   } catch (error) {
     if (error instanceof DropshipCheckoutError) {

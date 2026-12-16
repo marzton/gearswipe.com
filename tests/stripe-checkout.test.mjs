@@ -27,6 +27,8 @@ import {
   isStripeLiveModeEnabled,
   StripeCheckoutError,
   verifyWebhookEvent,
+  verifyStripeWebhookSignature,
+  isLiveSecretKey,
 } from "../lib/stripe-checkout.ts";
 import { findStoreProduct } from "../lib/store-catalog.ts";
 
@@ -290,6 +292,24 @@ test("webhook signatures verify with the real Stripe scheme and reject tampering
 
   await assert.rejects(() => verifyWebhookEvent(client, `${payload} `, header, secret));
   await assert.rejects(() => verifyWebhookEvent(client, payload, header, "whsec_test_wrong"));
+});
+
+test("the webhook verifies signatures without any API key, so live mode being off can't break it", async () => {
+  const signer = new Stripe("sk_test_dummy");
+  const secret = "whsec_live_style_secret";
+  const payload = JSON.stringify({ id: "evt_1", object: "event", type: "charge.dispute.created", livemode: true, data: { object: { id: "dp_1" } } });
+  const header = signer.webhooks.generateTestHeaderString({ payload, secret });
+  const event = await verifyStripeWebhookSignature(payload, header, secret);
+  assert.equal(event.type, "charge.dispute.created");
+  await assert.rejects(() => verifyStripeWebhookSignature(`${payload} `, header, secret));
+  await assert.rejects(() => verifyStripeWebhookSignature(payload, header, "whsec_wrong"));
+});
+
+test("live keys are recognised by prefix only", () => {
+  assert.equal(isLiveSecretKey("sk_live_abc"), true);
+  assert.equal(isLiveSecretKey("rk_live_abc"), true);
+  assert.equal(isLiveSecretKey("sk_test_abc"), false);
+  assert.equal(isLiveSecretKey(undefined), false);
 });
 
 test("claim is idempotent per order: repeat and concurrent claims return the same key", async () => {

@@ -3,13 +3,18 @@ import type { D1Like } from "./license-pool.ts";
 import { resolveMailRoute } from "./mail-routing.ts";
 
 /**
- * Emails for dropship orders (migration 0014):
+ * Emails for dropship orders (migrations 0014-0015):
  * - the operator notice that a paid order needs placing with the supplier,
- * - the buyer's receipt, shipped notice and cancellation notice.
+ * - the buyer's receipt, shipped notice, delay notice and cancellation notice,
+ * - the owner's dispute (chargeback) alerts.
  *
  * Every send is exactly-once: the matching timestamp column is claimed with
  * a conditional UPDATE before the mail goes out, and released again if the
- * send fails so a retry can try once more. Mail failures never throw.
+ * send fails. Nothing retries a failed send on its own: the webhook answers
+ * Stripe 200 either way, so Stripe doesn't redeliver, and a replayed event
+ * for an order that has moved on sends nothing. The operator's "resend"
+ * action on /admin/orders clears the claim and sends again. Mail failures
+ * never throw.
  *
  * No card data ever reaches these emails (GearSwipe never has it). The
  * buyer's phone goes only to the operator, who needs it for the supplier.
@@ -39,6 +44,14 @@ export type DropshipNotificationOrder = DropshipOrderRow & {
   buyer_shipped_notified_at?: number | null;
   buyer_cancelled_notified_at?: number | null;
   stripe_refund_id?: string | null;
+  tracking_carrier_label?: string | null;
+  promised_ship_date?: string | null;
+  delay_notified_at?: number | null;
+  disputed_at?: number | null;
+  dispute_status?: string | null;
+  stripe_dispute_id?: string | null;
+  dispute_opened_alerted_at?: number | null;
+  dispute_closed_alerted_at?: number | null;
 };
 
 export type Carrier = "ups" | "usps" | "fedex" | "dhl" | "other";
@@ -53,6 +66,7 @@ const TEST_SUBJECT_PREFIX = "[TEST] ";
 const BUYER_TEST_BANNER = "This is a test order. No money was charged.";
 const OPERATOR_TEST_BANNER =
   "Test order: placed with a Stripe test card. Do not order from the supplier.";
+const DISPUTE_TEST_BANNER = "Test order: this dispute came from Stripe test mode. No money moved.";
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -135,11 +149,33 @@ const CARRIER_NAMES: Record<Exclude<Carrier, "other">, string> = {
   dhl: "DHL",
 };
 
-function carrierDisplayName(raw: string | null | undefined): string | null {
-  const trimmed = (raw ?? "").trim();
-  if (!trimmed) return null;
-  const carrier = normalizeCarrier(trimmed);
-  return carrier === "other" ? trimmed : CARRIER_NAMES[carrier];
+/**
+ * The carrier name to show a person. Known carriers get their proper name;
+ * for "other" it's the name the operator typed (tracking_carrier_label,
+ * e.g. "OnTrac"), or null when none was recorded, so nobody reads "other".
+ */
+export function carrierLabelFor(order: {
+  tracking_carrier?: string | null;
+  tracking_carrier_label?: string | null;
+}): string | null {
+  const raw = (order.tracking_carrier ?? "").trim();
+  const label = (order.tracking_carrier_label ?? "").trim();
+  if (!raw && !label) return null;
+  const carrier = normalizeCarrier(raw || label);
+  if (carrier !== "other") return CARRIER_NAMES[carrier];
+  if (label) return label;
+  return raw && raw.toLowerCase() !== "other" ? raw : null;
+}
+
+/**
+ * FCC consumer signal booster advisory, 47 CFR 20.21(f)(1)(iv)(A)(1).
+ * Consumer boosters must carry this text; it goes in the buyer's receipt.
+ */
+export const FCC_SIGNAL_BOOSTER_ADVISORY =
+  "This is a CONSUMER device. BEFORE USE, you MUST REGISTER THIS DEVICE with your wireless provider and have your provider's consent. Most wireless providers consent to the use of signal boosters. Some providers may not consent to the use of this device on their network. If you are unsure, contact your provider. You MUST operate this device with approved antennas and cables as specified by the manufacturer. Antennas MUST be installed at least 20 cm (8 inches) from any person. You MUST cease operating this device immediately if requested by the FCC or a licensed wireless service provider. WARNING. E911 location information may not be provided or may be inaccurate for calls served by using this device.";
+
+export function isSignalBooster(productName: string | null | undefined): boolean {
+  return /signal[\s-]*booster/i.test(String(productName ?? ""));
 }
 
 /** Short customer-facing order number. */
@@ -215,6 +251,8 @@ const BANNER_STYLE =
 const LABEL_STYLE = "padding:4px 12px 4px 0;color:#555;vertical-align:top;white-space:nowrap;";
 const VALUE_STYLE = "padding:4px 0;vertical-align:top;";
 const LINK_STYLE = "color:#0b5cad;";
+const NOTICE_STYLE =
+  "margin:0 0 16px;padding:10px 12px;border:1px solid #c8c8c0;border-radius:4px;font-size:13px;line-height:1.45;";
 
 function htmlLayout(bannerText: string | null, bodyHtml: string): string {
   const banner = bannerText ? `<p style="${BANNER_STYLE}">${escapeHtml(bannerText)}</p>` : "";
@@ -264,8 +302,9 @@ function supportLineHtml(supportEmail: string): string {
 
 export function buildOperatorOrderEmail(
   order: DropshipNotificationOrder,
-  opts: { adminOrdersUrl: string },
+  opts: { adminOrdersUrl: string; paymentWarning?: string | null },
 ): BuiltEmail {
+  const warning = opts.paymentWarning?.trim() || null;
   const num = orderNumber(order);
   const banner = isTestOrder(order) ? OPERATOR_TEST_BANNER : null;
   const provider = order.source_provider;
@@ -277,6 +316,7 @@ export function buildOperatorOrderEmail(
   const subject = subjectFor(order, `Paid order ${num}: place with ${provider}`);
 
   const text = textBlock(banner, [
+    ...(warning ? [`CHECK BEFORE PLACING: ${warning}`, ""] : []),
     `Order ${num} is paid and needs to be placed with ${provider}.`,
     "",
     `Order number: ${num}`,
@@ -297,6 +337,7 @@ export function buildOperatorOrderEmail(
   const html = htmlLayout(
     banner,
     [
+      ...(warning ? [p(`<strong>Check before placing:</strong> ${escapeHtml(warning)}`)] : []),
       p(`Order <strong>${escapeHtml(num)}</strong> is paid and needs to be placed with ${escapeHtml(provider)}.`),
       table([
         ["Order number", escapeHtml(num)],
@@ -332,6 +373,8 @@ export function buildBuyerConfirmationEmail(
   const shipsLine =
     "Your order ships directly from our supplier's warehouse. We'll email you tracking as soon as it's on its way.";
 
+  const booster = isSignalBooster(order.product_name);
+
   const subject = subjectFor(order, `Your GearSwipe order ${num}`);
 
   const text = textBlock(banner, [
@@ -346,6 +389,7 @@ export function buildBuyerConfirmationEmail(
     ...(shipTo.length ? ["", "Shipping to:", ...shipTo] : []),
     "",
     shipsLine,
+    ...(booster ? ["", "FCC notice for signal boosters:", FCC_SIGNAL_BOOSTER_ADVISORY] : []),
     ...(receiptUrl ? ["", `View your order: ${receiptUrl}`] : []),
     "",
     supportLineText(opts.supportEmail),
@@ -368,6 +412,9 @@ export function buildBuyerConfirmationEmail(
       p("Thanks for your order. Here's your receipt."),
       table(rows),
       p(escapeHtml(shipsLine)),
+      booster
+        ? `<div style="${NOTICE_STYLE}"><p style="margin:0 0 6px;font-weight:bold;">FCC notice for signal boosters</p><p style="margin:0;">${escapeHtml(FCC_SIGNAL_BOOSTER_ADVISORY)}</p></div>`
+        : "",
       receiptUrl ? p(link(receiptUrl, "View your order")) : "",
       supportLineHtml(opts.supportEmail),
       p("GearSwipe"),
@@ -385,7 +432,7 @@ export function buildShippedEmail(
   const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
   const name = firstName(order);
   const greeting = name ? `Hi ${name},` : "Hi,";
-  const carrierName = carrierDisplayName(order.tracking_carrier);
+  const carrierName = carrierLabelFor(order);
   const trackingNumber = (order.tracking_ref ?? "").trim() || null;
   const trackingUrl =
     trackingNumber && order.tracking_carrier
@@ -478,37 +525,276 @@ export function buildCancelledEmail(
   return { subject, html, text };
 }
 
+/** "2027-01-05" -> "Tuesday, January 5, 2027". Falls back to the raw text. */
+export function formatShipDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate ?? "").trim());
+  if (!match) return String(isoDate ?? "");
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return date.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+}
+
+/**
+ * FTC Mail Order Rule (16 CFR 435.2(b)) delay notice: the new expected
+ * ship date and the buyer's right to cancel for a full, prompt refund.
+ * Replies go to the support address (replyTo on the message).
+ */
+export function buildDelayEmail(
+  order: DropshipNotificationOrder,
+  opts: { siteOrigin: string; supportEmail: string },
+): BuiltEmail {
+  const num = orderNumber(order);
+  const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
+  const name = firstName(order);
+  const greeting = name ? `Hi ${name},` : "Hi,";
+  const paid = formatMoney(order.amount_cents, order.currency);
+  const newDate = formatShipDate(order.promised_ship_date ?? "");
+
+  const subject = subjectFor(order, `Your GearSwipe order ${num} is delayed`);
+
+  const intro = `We're sorry: your order ${num} for ${order.product_name} is delayed and hasn't shipped yet.`;
+  const dateLine = `We now expect it to ship by ${newDate}.`;
+  const consentLine = "If that works for you, you don't need to do anything. We'll email you tracking as soon as it ships.";
+  const cancelLine = `If you'd rather not wait, reply to this email and ask us to cancel. We'll cancel the order and refund the full ${paid} to your original payment method.`;
+
+  const text = textBlock(banner, [
+    greeting,
+    "",
+    intro,
+    "",
+    `Order number: ${num}`,
+    `Item: ${order.product_name}`,
+    `New expected ship date: ${newDate}`,
+    "",
+    dateLine,
+    consentLine,
+    "",
+    cancelLine,
+    "",
+    supportLineText(opts.supportEmail),
+    "",
+    "GearSwipe",
+  ]);
+
+  const html = htmlLayout(
+    banner,
+    [
+      p(escapeHtml(greeting)),
+      p(escapeHtml(intro)),
+      table([
+        ["Order number", escapeHtml(num)],
+        ["Item", escapeHtml(order.product_name)],
+        ["New expected ship date", escapeHtml(newDate)],
+      ]),
+      p(`${escapeHtml(dateLine)} ${escapeHtml(consentLine)}`),
+      p(`<strong>${escapeHtml(cancelLine)}</strong>`),
+      supportLineHtml(opts.supportEmail),
+      p("GearSwipe"),
+    ].join(""),
+  );
+
+  return { subject, html, text };
+}
+
+/** The parts of a Stripe dispute the owner alert needs. */
+export type DisputeAlertInfo = {
+  id: string;
+  amount: number;
+  currency: string;
+  reason: string | null;
+  status: string | null;
+  /** evidence_details.due_by, Unix seconds. */
+  dueBy: number | null;
+};
+
+function humanize(value: string | null | undefined): string {
+  const text = String(value ?? "").trim();
+  return text ? text.replace(/_/g, " ") : "not given";
+}
+
+/** Unix seconds -> "Dec 30, 2026, 7:59 PM EST" (owner is on US Eastern time). */
+export function formatDueBy(dueBySeconds: number | null | undefined): string | null {
+  if (!dueBySeconds || !Number.isFinite(dueBySeconds)) return null;
+  return new Date(dueBySeconds * 1000).toLocaleString("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
+function stripeDisputeUrl(order: { livemode?: number | null }, disputeId: string): string {
+  const mode = isTestOrder(order) ? "test/" : "";
+  return `https://dashboard.stripe.com/${mode}disputes/${encodeURIComponent(disputeId)}`;
+}
+
+export function buildDisputeOpenedEmail(
+  order: DropshipNotificationOrder,
+  dispute: DisputeAlertInfo,
+): BuiltEmail {
+  const num = orderNumber(order);
+  const banner = isTestOrder(order) ? DISPUTE_TEST_BANNER : null;
+  const amount = formatMoney(dispute.amount, dispute.currency || order.currency);
+  const reason = humanize(dispute.reason);
+  const due = formatDueBy(dispute.dueBy) ?? "see Stripe";
+  const carrier = carrierLabelFor(order);
+  const tracking = (order.tracking_ref ?? "").trim();
+  const trackingOnFile = tracking ? `${carrier ? `${carrier} ` : ""}${tracking}` : "not recorded yet";
+  const supplierRef = (order.supplier_order_ref ?? "").trim() || "not recorded yet";
+  const url = stripeDisputeUrl(order, dispute.id);
+
+  const subject = subjectFor(order, `Dispute opened on order ${num}: respond by ${due}`);
+
+  const supplier = order.source_provider.trim().toLowerCase() === "petra" ? "Petra" : order.source_provider;
+  const gather = [
+    `Tracking number and carrier (on file: ${trackingOnFile}).`,
+    `Proof of delivery from ${supplier} for that tracking number: delivery confirmation, delivery date and the address it was delivered to.`,
+    `The ${supplier} order reference (on file: ${supplierRef}).`,
+    "The receipt and shipped emails sent to the buyer, and any messages with them.",
+    "That the delivery address matches the shipping address the buyer entered at checkout.",
+  ];
+
+  const text = textBlock(banner, [
+    `The buyer disputed the payment for order ${num}. Submit evidence in Stripe before ${due}, or the dispute is lost by default.`,
+    "",
+    `Order number: ${num}`,
+    `Order id: ${order.id}`,
+    `Item: ${order.product_name}`,
+    `Order status: ${order.status.replace(/_/g, " ")}`,
+    `Amount disputed: ${amount}`,
+    `Reason: ${reason}`,
+    `Evidence due by: ${due}`,
+    `Stripe dispute: ${dispute.id}`,
+    "",
+    "What to gather:",
+    ...gather.map((line) => `- ${line}`),
+    "",
+    `Respond in Stripe: ${url}`,
+  ]);
+
+  const html = htmlLayout(
+    banner,
+    [
+      p(
+        `The buyer disputed the payment for order <strong>${escapeHtml(num)}</strong>. Submit evidence in Stripe before <strong>${escapeHtml(due)}</strong>, or the dispute is lost by default.`,
+      ),
+      table([
+        ["Order number", escapeHtml(num)],
+        ["Order id", escapeHtml(order.id)],
+        ["Item", escapeHtml(order.product_name)],
+        ["Order status", escapeHtml(order.status.replace(/_/g, " "))],
+        ["Amount disputed", escapeHtml(amount)],
+        ["Reason", escapeHtml(reason)],
+        ["Evidence due by", escapeHtml(due)],
+        ["Stripe dispute", escapeHtml(dispute.id)],
+      ]),
+      p("<strong>What to gather</strong>"),
+      `<ul style="margin:0 0 12px;padding-left:20px;">${gather.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+      p(link(url, "Respond in Stripe")),
+    ].join(""),
+  );
+
+  return { subject, html, text };
+}
+
+export function buildDisputeClosedEmail(
+  order: DropshipNotificationOrder,
+  dispute: DisputeAlertInfo,
+): BuiltEmail {
+  const num = orderNumber(order);
+  const banner = isTestOrder(order) ? DISPUTE_TEST_BANNER : null;
+  const amount = formatMoney(dispute.amount, dispute.currency || order.currency);
+  const status = (dispute.status ?? "").trim();
+  const outcome =
+    status === "won"
+      ? `You won the dispute: the ${amount} is returned to your Stripe balance.`
+      : status === "lost"
+        ? `You lost the dispute: the buyer keeps the ${amount}.`
+        : status === "warning_closed"
+          ? "The inquiry closed without becoming a chargeback. No money moved."
+          : `The dispute closed with status: ${humanize(status)}.`;
+  const url = stripeDisputeUrl(order, dispute.id);
+
+  const subject = subjectFor(order, `Dispute closed on order ${num}: ${humanize(status)}`);
+
+  const text = textBlock(banner, [
+    outcome,
+    "",
+    `Order number: ${num}`,
+    `Order id: ${order.id}`,
+    `Item: ${order.product_name}`,
+    `Amount disputed: ${amount}`,
+    `Reason: ${humanize(dispute.reason)}`,
+    `Stripe dispute: ${dispute.id}`,
+    "",
+    `Details in Stripe: ${url}`,
+  ]);
+
+  const html = htmlLayout(
+    banner,
+    [
+      p(escapeHtml(outcome)),
+      table([
+        ["Order number", escapeHtml(num)],
+        ["Order id", escapeHtml(order.id)],
+        ["Item", escapeHtml(order.product_name)],
+        ["Amount disputed", escapeHtml(amount)],
+        ["Reason", escapeHtml(humanize(dispute.reason))],
+        ["Stripe dispute", escapeHtml(dispute.id)],
+      ]),
+      p(link(url, "Details in Stripe")),
+    ].join(""),
+  );
+
+  return { subject, html, text };
+}
+
 // ---------------------------------------------------------------------------
 // Exactly-once senders
 // ---------------------------------------------------------------------------
 
-type NotifyColumn =
+export type NotifyColumn =
   | "operator_notified_at"
   | "buyer_confirmed_at"
   | "buyer_shipped_notified_at"
-  | "buyer_cancelled_notified_at";
+  | "buyer_cancelled_notified_at"
+  | "delay_notified_at"
+  | "dispute_opened_alerted_at"
+  | "dispute_closed_alerted_at";
 
-const CLAIM_SQL: Record<NotifyColumn, string> = {
-  operator_notified_at:
-    "UPDATE gearswipe_dropship_orders SET operator_notified_at = ? WHERE id = ? AND operator_notified_at IS NULL",
-  buyer_confirmed_at:
-    "UPDATE gearswipe_dropship_orders SET buyer_confirmed_at = ? WHERE id = ? AND buyer_confirmed_at IS NULL",
-  buyer_shipped_notified_at:
-    "UPDATE gearswipe_dropship_orders SET buyer_shipped_notified_at = ? WHERE id = ? AND buyer_shipped_notified_at IS NULL",
-  buyer_cancelled_notified_at:
-    "UPDATE gearswipe_dropship_orders SET buyer_cancelled_notified_at = ? WHERE id = ? AND buyer_cancelled_notified_at IS NULL",
-};
+const NOTIFY_COLUMNS: readonly NotifyColumn[] = [
+  "operator_notified_at",
+  "buyer_confirmed_at",
+  "buyer_shipped_notified_at",
+  "buyer_cancelled_notified_at",
+  "delay_notified_at",
+  "dispute_opened_alerted_at",
+  "dispute_closed_alerted_at",
+];
 
-const RELEASE_SQL: Record<NotifyColumn, string> = {
-  operator_notified_at:
-    "UPDATE gearswipe_dropship_orders SET operator_notified_at = NULL WHERE id = ? AND operator_notified_at = ?",
-  buyer_confirmed_at:
-    "UPDATE gearswipe_dropship_orders SET buyer_confirmed_at = NULL WHERE id = ? AND buyer_confirmed_at = ?",
-  buyer_shipped_notified_at:
-    "UPDATE gearswipe_dropship_orders SET buyer_shipped_notified_at = NULL WHERE id = ? AND buyer_shipped_notified_at = ?",
-  buyer_cancelled_notified_at:
-    "UPDATE gearswipe_dropship_orders SET buyer_cancelled_notified_at = NULL WHERE id = ? AND buyer_cancelled_notified_at = ?",
-};
+// Built from a fixed list of column names; nothing from a request reaches the SQL text.
+const CLAIM_SQL = Object.fromEntries(
+  NOTIFY_COLUMNS.map((c) => [
+    c,
+    `UPDATE gearswipe_dropship_orders SET ${c} = ? WHERE id = ? AND ${c} IS NULL`,
+  ]),
+) as Record<NotifyColumn, string>;
+
+const RELEASE_SQL = Object.fromEntries(
+  NOTIFY_COLUMNS.map((c) => [
+    c,
+    `UPDATE gearswipe_dropship_orders SET ${c} = NULL WHERE id = ? AND ${c} = ?`,
+  ]),
+) as Record<NotifyColumn, string>;
+
 
 async function sendOnce(
   db: D1Like,
@@ -554,7 +840,7 @@ export async function sendOperatorOrderNotice(
   db: D1Like,
   order: DropshipNotificationOrder,
   send: MailSender,
-  opts: { adminOrdersUrl: string; now?: number },
+  opts: { adminOrdersUrl: string; paymentWarning?: string | null; now?: number },
 ): Promise<NotificationResult> {
   const route = resolveMailRoute("Gearswipe", "support");
   if (!route.to.length) return "no_recipient";
@@ -617,4 +903,48 @@ export async function sendBuyerCancelled(
     ...buildCancelledEmail(order, opts),
   };
   return sendOnce(db, order.id, "buyer_cancelled_notified_at", message, send, opts.now ?? Date.now());
+}
+
+/**
+ * FTC delay notice for the order's current promised_ship_date. Once per
+ * date: recordDelay clears delay_notified_at when the date changes.
+ */
+export async function sendBuyerDelayNotice(
+  db: D1Like,
+  order: DropshipNotificationOrder,
+  send: MailSender,
+  opts: { siteOrigin: string; supportEmail: string; now?: number },
+): Promise<NotificationResult> {
+  const to = buyerAddress(order);
+  if (!to) return "no_recipient";
+  if (!order.promised_ship_date) return "failed";
+  const message: MailMessage = {
+    to,
+    from: DROPSHIP_BUYER_FROM,
+    replyTo: opts.supportEmail,
+    ...buildDelayEmail(order, opts),
+  };
+  return sendOnce(db, order.id, "delay_notified_at", message, send, opts.now ?? Date.now());
+}
+
+/** Owner alert for a dispute, once per event type (opened / closed) per dispute. */
+export async function sendDisputeAlert(
+  db: D1Like,
+  order: DropshipNotificationOrder,
+  dispute: DisputeAlertInfo,
+  kind: "opened" | "closed",
+  send: MailSender,
+  opts: { now?: number } = {},
+): Promise<NotificationResult> {
+  const route = resolveMailRoute("Gearswipe", "support");
+  if (!route.to.length) return "no_recipient";
+  const built = kind === "opened" ? buildDisputeOpenedEmail(order, dispute) : buildDisputeClosedEmail(order, dispute);
+  const message: MailMessage = {
+    to: [...route.to],
+    cc: [...route.cc],
+    from: route.from,
+    ...built,
+  };
+  const column: NotifyColumn = kind === "opened" ? "dispute_opened_alerted_at" : "dispute_closed_alerted_at";
+  return sendOnce(db, order.id, column, message, send, opts.now ?? Date.now());
 }

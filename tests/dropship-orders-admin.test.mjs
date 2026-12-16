@@ -15,6 +15,7 @@ const migrations = [
   "0012_inventory_external_purchase_url.sql",
   "0013_dropship_orders.sql",
   "0014_dropship_order_notifications.sql",
+  "0015_dropship_order_ops.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);

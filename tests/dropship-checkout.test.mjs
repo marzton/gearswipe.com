@@ -14,6 +14,9 @@ import {
   formatDropshipOrderNotice,
   getDropshipOrderById,
   isDropshipCheckoutEnabled,
+  paymentMismatch,
+  shopperHoldKey,
+  DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER,
   isDropshipSession,
   recordPaidDropshipSession,
   shouldSendPaidOrderEmails,
@@ -25,6 +28,7 @@ const migrations = [
   "0012_inventory_external_purchase_url.sql",
   "0013_dropship_orders.sql",
   "0014_dropship_order_notifications.sql",
+  "0015_dropship_order_ops.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -383,4 +387,120 @@ test("a replayed payment for a refunded order sends no order emails", async () =
   assert.equal(replay.status, "paid");
   assert.equal(replay.order.status, "refunded");
   assert.equal(shouldSendPaidOrderEmails(replay.order), false);
+});
+
+test("test orders never hold live stock, and live orders never hold test stock", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite, { qty_on_hand: 1 });
+  const testStripe = fakeStripe();
+  await createDropshipCheckoutSession({ db, stripe: testStripe, gsId: row.gs_id, origin: "https://x", now: NOW });
+  // The one unit is held by a test checkout, so a second test checkout is refused...
+  await assert.rejects(
+    createDropshipCheckoutSession({ db, stripe: testStripe, gsId: row.gs_id, origin: "https://x", now: NOW }),
+    (error) => error instanceof DropshipCheckoutError && error.code === "sold_out",
+  );
+  // ...but a live buyer can still take it.
+  const liveStripe = fakeStripe();
+  liveStripe.checkout.sessions.create = async (params) => {
+    liveStripe.created.push(params);
+    return { id: "cs_live_1", url: "https://checkout.stripe.com/pay/live", livemode: true };
+  };
+  const live = await createDropshipCheckoutSession({
+    db,
+    stripe: liveStripe,
+    gsId: row.gs_id,
+    origin: "https://x",
+    now: NOW,
+    livemode: true,
+  });
+  assert.equal(live.order.livemode, 1);
+  assert.equal((await getDropshipOrderById(db, live.order.id)).livemode, 1);
+  await assert.rejects(
+    createDropshipCheckoutSession({ db, stripe: liveStripe, gsId: row.gs_id, origin: "https://x", now: NOW, livemode: true }),
+    (error) => error instanceof DropshipCheckoutError && error.code === "sold_out",
+  );
+});
+
+test("a live order is marked live from the start, so a pending buyer never sees the test banner", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite);
+  const stripe = fakeStripe();
+  stripe.checkout.sessions.create = async () => ({ id: "cs_live_2", url: "https://checkout.stripe.com/pay/l2", livemode: true });
+  const { order } = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW });
+  const stored = await getDropshipOrderById(db, order.id);
+  assert.equal(stored.status, "pending");
+  assert.equal(stored.livemode, 1);
+});
+
+test("checkout leaves out bank debits that settle days later", () => {
+  const row = { gs_id: "inv_x", source_provider: "petra", source_id: "SKU", source_title: "T", gs_title: "T", gs_description: "", approved_selling_price_cents: 100 };
+  const params = buildDropshipSessionParams({ product: row, orderId: "dso_x", origin: "https://x", sessionExpiresAt: 1 });
+  assert.ok(params.excluded_payment_method_types.includes("us_bank_account"));
+  assert.ok(!params.excluded_payment_method_types.includes("card"));
+});
+
+test("a payment that differs from the order's price is flagged for the owner", async () => {
+  assert.equal(paymentMismatch({ amount_cents: 25000, currency: "usd" }, { amount_total: 25000, currency: "usd" }), null);
+  assert.equal(paymentMismatch({ amount_cents: 25000, currency: "usd" }, {}), null);
+  assert.match(paymentMismatch({ amount_cents: 25000, currency: "usd" }, { amount_total: 100, currency: "usd" }), /100 cents/);
+  assert.match(paymentMismatch({ amount_cents: 25000, currency: "usd" }, { amount_total: 25000, currency: "cad" }), /CAD/);
+
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite);
+  const stripe = fakeStripe();
+  const { order } = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW });
+  const result = await recordPaidDropshipSession(
+    db,
+    { id: order.stripe_session_id, payment_status: "paid", amount_total: 1, currency: "usd", metadata: { gearswipe_dropship_order_id: order.id } },
+    NOW,
+  );
+  assert.equal(result.status, "paid");
+  assert.match(result.paymentWarning, /1 cents/);
+});
+
+test("checkout never offers a coupon or promotion code box", () => {
+  const row = { gs_id: "inv_x", source_provider: "petra", source_id: "SKU", source_title: "T", gs_title: "T", gs_description: "", approved_selling_price_cents: 100 };
+  const params = buildDropshipSessionParams({ product: row, orderId: "dso_x", origin: "https://x", sessionExpiresAt: 1 });
+  assert.equal(params.allow_promotion_codes, false);
+  assert.equal(params.discounts, undefined);
+});
+
+test("an item priced at or below supplier cost can't be bought", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite, { dealer_cost_cents: 25000, map_cents: null, approved_selling_price_cents: 25000 });
+  await assert.rejects(
+    createDropshipCheckoutSession({ db, stripe: fakeStripe(), gsId: row.gs_id, origin: "https://x", now: NOW }),
+    (error) => error instanceof DropshipCheckoutError && error.code === "unknown_product",
+  );
+});
+
+test("one shopper can't hold every unit in open checkouts", async () => {
+  const { sqlite, db } = createDb();
+  const items = [1, 2, 3].map(() => insertRecord(sqlite, { qty_on_hand: 5 }));
+  const stripe = fakeStripe();
+  const holdKey = await shopperHoldKey("203.0.113.7");
+  assert.match(holdKey, /^[0-9a-f]{32}$/);
+  assert.equal(await shopperHoldKey(""), null);
+  for (let i = 0; i < DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER; i += 1) {
+    await createDropshipCheckoutSession({ db, stripe, gsId: items[i].gs_id, origin: "https://x", now: NOW, holdKey });
+  }
+  await assert.rejects(
+    createDropshipCheckoutSession({ db, stripe, gsId: items[2].gs_id, origin: "https://x", now: NOW, holdKey }),
+    (error) => error instanceof DropshipCheckoutError && error.code === "too_many_holds",
+  );
+  // Another shopper is unaffected.
+  const other = await shopperHoldKey("198.51.100.9");
+  await createDropshipCheckoutSession({ db, stripe, gsId: items[2].gs_id, origin: "https://x", now: NOW, holdKey: other });
+});
+
+test("coming back to the same item frees the shopper's earlier hold and closes its Stripe page", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite, { qty_on_hand: 1 });
+  const stripe = fakeStripe();
+  const holdKey = await shopperHoldKey("203.0.113.8");
+  const first = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW, holdKey });
+  const second = await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://x", now: NOW + 1000, holdKey });
+  assert.deepEqual(stripe.expired, [first.sessionId]);
+  assert.equal((await getDropshipOrderById(db, first.order.id)).status, "expired");
+  assert.equal((await getDropshipOrderById(db, second.order.id)).status, "pending");
 });

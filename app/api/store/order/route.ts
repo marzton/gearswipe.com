@@ -1,6 +1,6 @@
 import { getRuntimeEnv } from "@/db";
 import { getDropshipOrderBySessionId } from "@/lib/dropship-checkout";
-import { normalizeCarrier, orderNumber, trackingUrlFor } from "@/lib/dropship-notifications";
+import { carrierLabelFor, normalizeCarrier, orderNumber, trackingUrlFor } from "@/lib/dropship-notifications";
 import {
   getLicenseKeyById,
   getOrderByStripeSessionId,
@@ -35,6 +35,7 @@ export async function GET(request: Request) {
     const dropship = (await getDropshipOrderBySessionId(db, sessionId).catch(() => null)) as
       | (Awaited<ReturnType<typeof getDropshipOrderBySessionId>> & {
           tracking_carrier?: string | null;
+          tracking_carrier_label?: string | null;
           tracking_ref?: string | null;
           livemode?: number | null;
         })
@@ -47,11 +48,12 @@ export async function GET(request: Request) {
           id: dropship.id,
           number: orderNumber(dropship),
           kind: "dropship",
-          testMode: dropship.livemode !== 1,
+          // Only an order Stripe marked as test shows the test banner.
+          testMode: dropship.livemode === 0,
           tracking:
             dropship.status === "shipped" && dropship.tracking_ref
               ? {
-                  carrier: carrier ?? "other",
+                  carrier: carrierLabelFor(dropship) ?? carrier ?? "other",
                   number: dropship.tracking_ref,
                   url: carrier ? trackingUrlFor(carrier, dropship.tracking_ref) : null,
                 }

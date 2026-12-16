@@ -4,7 +4,7 @@ import type { D1Like } from "./license-pool.ts";
 import type { StripeClientLike } from "./stripe-checkout.ts";
 
 /**
- * Operator order management for dropship orders (migrations 0013-0014).
+ * Operator order management for dropship orders (migrations 0013-0015).
  *
  * Every transition is one conditional UPDATE guarded by the statuses it
  * may start from, so two operators (or a retried request) can never move
@@ -15,6 +15,11 @@ import type { StripeClientLike } from "./stripe-checkout.ts";
  *   shipped               -> shipped                (markShipped: tracking correction)
  *   paid | ordered_with_supplier -> cancelled       (cancelDropshipOrder, refund false)
  *   paid | ordered_with_supplier -> refunded        (cancelDropshipOrder, refund true)
+ *
+ * Steps that don't change status:
+ *   paid | ordered_with_supplier: record a delay (recordDelay; FTC Mail
+ *     Order Rule notice with the new ship date)
+ *   resend an email (prepareResend: clears its claim when the status fits)
  *
  * Nothing here sends mail; the routes do that after a transition.
  */
@@ -48,6 +53,14 @@ export type DropshipOrderAdminRow = DropshipOrderRow & {
   buyer_confirmed_at: number | null;
   buyer_shipped_notified_at: number | null;
   buyer_cancelled_notified_at: number | null;
+  tracking_carrier_label: string | null;
+  promised_ship_date: string | null;
+  delay_notified_at: number | null;
+  disputed_at: number | null;
+  dispute_status: string | null;
+  stripe_dispute_id: string | null;
+  dispute_opened_alerted_at: number | null;
+  dispute_closed_alerted_at: number | null;
 };
 
 export type DropshipAdminFailureCode = "not_found" | "invalid_transition" | "invalid_input";
@@ -75,6 +88,9 @@ const ORDER_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 const SHIPPABLE_FROM = ["paid", "ordered_with_supplier", "shipped"] as const;
 const CANCELLABLE_FROM = ["paid", "ordered_with_supplier"] as const;
+const DELAYABLE_FROM = ["paid", "ordered_with_supplier"] as const;
+export const MAX_DELAY_DAYS = 365;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function fail(code: DropshipAdminFailureCode, message: string): DropshipAdminResult {
   return { ok: false, code, message };
@@ -176,10 +192,15 @@ export async function markOrderedWithSupplier(
 export async function markShipped(
   db: D1Like,
   id: string,
-  input: { carrier: string; trackingNumber: string; now?: number },
+  input: { carrier: string; trackingNumber: string; carrierName?: string; now?: number },
 ): Promise<DropshipAdminResult> {
   const carrierText = cleanText(input.carrier, MAX_FIELD_LENGTH);
   if (!carrierText) return fail("invalid_input", "Choose a carrier.");
+  let typedName: string | null = null;
+  if (input.carrierName !== undefined && input.carrierName !== null && String(input.carrierName).trim() !== "") {
+    typedName = cleanText(input.carrierName, MAX_FIELD_LENGTH);
+    if (!typedName) return fail("invalid_input", `Carrier name must be up to ${MAX_FIELD_LENGTH} characters.`);
+  }
   const tracking = typeof input.trackingNumber === "string" ? input.trackingNumber.trim() : "";
   if (!TRACKING_NUMBER_PATTERN.test(tracking)) {
     return fail(
@@ -189,21 +210,142 @@ export async function markShipped(
   }
   if (!ORDER_ID_PATTERN.test(id)) return fail("not_found", "Order not found.");
   const carrier = normalizeCarrier(carrierText);
+  // For "other", keep the name the operator typed (e.g. "OnTrac") so the
+  // buyer sees it; the normalized carrier still drives tracking links.
+  const label =
+    carrier === "other"
+      ? typedName ?? (carrierText.toLowerCase() !== "other" ? carrierText : null)
+      : null;
   const now = input.now ?? Date.now();
   const result = await db
     .prepare(
       `UPDATE gearswipe_dropship_orders
           SET buyer_shipped_notified_at = CASE
-                WHEN status = 'shipped' AND (tracking_carrier IS NOT ? OR tracking_ref IS NOT ?)
+                WHEN status = 'shipped' AND (tracking_carrier IS NOT ? OR tracking_ref IS NOT ?
+                                             OR tracking_carrier_label IS NOT ?)
                   THEN NULL
                 ELSE buyer_shipped_notified_at END,
-              status = 'shipped', tracking_carrier = ?, tracking_ref = ?,
+              status = 'shipped', tracking_carrier = ?, tracking_ref = ?, tracking_carrier_label = ?,
               shipped_at = COALESCE(shipped_at, ?), updated_at = ?
         WHERE id = ? AND status IN (${placeholders(SHIPPABLE_FROM)})`,
     )
-    .bind(carrier, tracking, carrier, tracking, now, now, id, ...SHIPPABLE_FROM)
+    .bind(carrier, tracking, label, carrier, tracking, label, now, now, id, ...SHIPPABLE_FROM)
     .run();
   return afterChange(db, id, result.meta?.changes ?? 0);
+}
+
+/** Today's date (YYYY-MM-DD) in US Eastern time, where the owner works. */
+function easternToday(now: number): string {
+  return new Date(now).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+}
+
+function parseShipDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return value.trim();
+}
+
+/**
+ * FTC Mail Order Rule delay: paid | ordered_with_supplier stay as they are
+ * and get a new promised ship date. delay_notified_at (the buyer email's
+ * claim) is cleared only when the date changes, so each new date is
+ * announced once and re-posting the same date sends nothing new.
+ */
+export async function recordDelay(
+  db: D1Like,
+  id: string,
+  input: { newShipDate: string; note?: string; now?: number },
+): Promise<DropshipAdminResult> {
+  const now = input.now ?? Date.now();
+  const date = parseShipDate(input.newShipDate);
+  if (!date) return fail("invalid_input", "Enter the new ship date as YYYY-MM-DD.");
+  const today = easternToday(now);
+  const latest = easternToday(now + MAX_DELAY_DAYS * DAY_MS);
+  if (date < today) return fail("invalid_input", "The new ship date can't be in the past.");
+  if (date > latest) return fail("invalid_input", `The new ship date must be within ${MAX_DELAY_DAYS} days.`);
+  let note: string | null = null;
+  if (input.note !== undefined && input.note !== null && String(input.note).trim() !== "") {
+    note = cleanText(input.note, MAX_REASON_LENGTH);
+    if (!note) return fail("invalid_input", `Note must be up to ${MAX_REASON_LENGTH} characters.`);
+  }
+  if (!ORDER_ID_PATTERN.test(id)) return fail("not_found", "Order not found.");
+
+  const stamp = new Date(now).toISOString().slice(0, 16).replace("T", " ");
+  const line = `[${stamp} UTC] Delayed to ${date}${note ? `: ${note}` : ""}`;
+  const result = await db
+    .prepare(
+      `UPDATE gearswipe_dropship_orders
+          SET delay_notified_at = CASE WHEN promised_ship_date IS ? THEN delay_notified_at ELSE NULL END,
+              operator_note = CASE
+                WHEN promised_ship_date IS ? AND ? IS NULL THEN operator_note
+                WHEN operator_note IS NULL OR operator_note = '' THEN ?
+                ELSE operator_note || char(10) || ? END,
+              promised_ship_date = ?, updated_at = ?
+        WHERE id = ? AND status IN (${placeholders(DELAYABLE_FROM)})`,
+    )
+    .bind(date, date, note, line, line, date, now, id, ...DELAYABLE_FROM)
+    .run();
+  return afterChange(db, id, result.meta?.changes ?? 0);
+}
+
+export type ResendableEmail = "receipt" | "owner" | "shipped" | "cancelled";
+
+export const RESENDABLE_EMAILS: Record<
+  ResendableEmail,
+  { column: "buyer_confirmed_at" | "operator_notified_at" | "buyer_shipped_notified_at" | "buyer_cancelled_notified_at"; statuses: readonly DropshipOrderStatus[] }
+> = {
+  receipt: {
+    column: "buyer_confirmed_at",
+    statuses: ["paid", "ordered_with_supplier", "shipped", "refunded", "cancelled"],
+  },
+  owner: {
+    column: "operator_notified_at",
+    statuses: ["paid", "ordered_with_supplier", "shipped", "refunded", "cancelled"],
+  },
+  shipped: { column: "buyer_shipped_notified_at", statuses: ["shipped"] },
+  cancelled: { column: "buyer_cancelled_notified_at", statuses: ["cancelled", "refunded"] },
+};
+
+export function isResendableEmail(value: unknown): value is ResendableEmail {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(RESENDABLE_EMAILS, value);
+}
+
+/**
+ * Clear one email's claim so the route can send it again. Only when the
+ * order's status fits that email: receipt and owner notice once paid (not
+ * pending or expired), shipped only when shipped, cancelled only when
+ * cancelled or refunded. This is the retry path for a failed send.
+ */
+export async function prepareResend(
+  db: D1Like,
+  id: string,
+  input: { email: string },
+): Promise<DropshipAdminResult> {
+  if (!isResendableEmail(input.email)) {
+    return fail("invalid_input", "Choose which email to resend: receipt, owner, shipped or cancelled.");
+  }
+  if (!ORDER_ID_PATTERN.test(id)) return fail("not_found", "Order not found.");
+  const { column, statuses } = RESENDABLE_EMAILS[input.email];
+  const result = await db
+    .prepare(
+      `UPDATE gearswipe_dropship_orders SET ${column} = NULL
+        WHERE id = ? AND status IN (${placeholders(statuses)})`,
+    )
+    .bind(id, ...statuses)
+    .run();
+  if ((result.meta?.changes ?? 0) === 0) {
+    const order = await getOrder(db, id);
+    if (!order) return fail("not_found", "Order not found.");
+    return fail(
+      "invalid_transition",
+      `This order is ${order.status.replace(/_/g, " ")}, so the ${input.email} email can't be resent.`,
+    );
+  }
+  return afterChange(db, id, 1);
 }
 
 function noteLine(kind: "Cancelled" | "Refunded", reason: string | null, now: number): string {

@@ -31,9 +31,10 @@ import {
  * secrets / .env), never from source.
  *
  * Required environment variables:
- * - STRIPE_SECRET_KEY (test key, sk_test_... or rk_test_...)
+ * - STRIPE_SECRET_KEY (sk_test_... / rk_test_...; a live sk_live_... /
+ *   rk_live_... key is accepted only while STRIPE_LIVE_MODE is "1")
  * - STRIPE_WEBHOOK_SECRET (whsec_...)
- * - NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY (pk_test_..., reserved for the
+ * - NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY (pk_test_..., or pk_live_... in live mode; reserved for the
  *   storefront; the hosted Checkout redirect does not need it yet)
  */
 
@@ -88,6 +89,11 @@ export function isStripeLiveModeEnabled(): boolean {
   return typeof value === "string" && value.trim() === "1";
 }
 
+/** True for a live secret or restricted key (sk_live_ / rk_live_). */
+export function isLiveSecretKey(secretKey: string | null | undefined): boolean {
+  return typeof secretKey === "string" && LIVE_KEY_PATTERN.test(secretKey.trim());
+}
+
 export function assertTestModeSecretKey(
   secretKey: string,
   options: { allowLive?: boolean } = {},
@@ -106,7 +112,9 @@ export function assertTestModeSecretKey(
 export type StripeClientLike = {
   checkout: {
     sessions: {
-      create(params: Stripe.Checkout.SessionCreateParams): Promise<{ id: string; url: string | null }>;
+      create(
+        params: Stripe.Checkout.SessionCreateParams,
+      ): Promise<{ id: string; url: string | null; livemode?: boolean }>;
       expire?(sessionId: string): Promise<unknown>;
     };
   };
@@ -168,6 +176,8 @@ export function buildCheckoutSessionParams(input: {
   const { product, orderId, origin } = input;
   return {
     mode: "payment",
+    // No coupon or promotion code box: the price is the catalog price.
+    allow_promotion_codes: false,
     ...(input.sessionExpiresAt ? { expires_at: input.sessionExpiresAt } : {}),
     line_items: [
       {
@@ -409,6 +419,26 @@ export async function expireOrderForUnpaidSession(
  * the Edge runtime has no Node crypto, so verification goes through
  * Stripe's SubtleCrypto (Web Crypto) provider via constructEventAsync.
  */
+/**
+ * Verify a webhook signature with only the endpoint's signing secret.
+ * No API key is needed, so the webhook keeps answering Stripe (and Stripe
+ * keeps the endpoint enabled) even while live mode is switched off and the
+ * secret key would be refused for API calls.
+ */
+export async function verifyStripeWebhookSignature(
+  payload: string,
+  signature: string,
+  webhookSecret: string,
+): Promise<Stripe.Event> {
+  return Stripe.webhooks.constructEventAsync(
+    payload,
+    signature,
+    webhookSecret,
+    undefined,
+    Stripe.createSubtleCryptoProvider(),
+  );
+}
+
 export async function verifyWebhookEvent(
   stripe: StripeClientLike,
   payload: string,

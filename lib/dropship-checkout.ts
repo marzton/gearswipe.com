@@ -31,6 +31,8 @@ import type { StripeClientLike } from "./stripe-checkout.ts";
 export const DROPSHIP_SESSION_TTL_MINUTES = 30;
 export const DROPSHIP_RESERVATION_TTL_MINUTES = 35;
 export const DROPSHIP_STOCK_MAX_AGE_DAYS = 7;
+/** Open (unpaid) checkouts one shopper may hold at once, across all items. */
+export const DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const GS_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -41,7 +43,8 @@ export class DropshipCheckoutError extends Error {
     | "unknown_product"
     | "product_not_eligible"
     | "stock_check_stale"
-    | "sold_out";
+    | "sold_out"
+    | "too_many_holds";
 
   constructor(code: DropshipCheckoutError["code"], message: string) {
     super(message);
@@ -86,6 +89,7 @@ export const DROPSHIP_PRODUCT_SQL = `SELECT gs_id, gs_title, source_title, gs_de
    AND approved_selling_price_cents > 0
    AND qty_on_hand > 0
    AND (map_cents IS NULL OR approved_selling_price_cents >= map_cents)
+   AND (dealer_cost_cents IS NULL OR approved_selling_price_cents > dealer_cost_cents)
    AND (external_purchase_url IS NULL OR trim(external_purchase_url) = '')`;
 
 export type DropshipOrderStatus =
@@ -115,6 +119,8 @@ export type DropshipOrderRow = {
   created_at: number;
   updated_at: number;
   paid_at: number | null;
+  /** 1 for a live Stripe session, 0 for test; set when the session is created. */
+  livemode?: number | null;
 };
 
 function productName(row: DropshipProductRow): string {
@@ -143,19 +149,23 @@ export async function findDropshipProduct(
  */
 export async function reserveDropshipOrder(
   db: D1Like,
-  input: { product: DropshipProductRow; now: number },
+  input: { product: DropshipProductRow; now: number; livemode?: boolean; holdKey?: string | null },
 ): Promise<DropshipOrderRow | null> {
   const { product, now } = input;
+  // Test and live orders are counted apart, so test purchases on the same
+  // database never hold live stock (and the reverse).
+  const mode = input.livemode === true ? 1 : 0;
   const id = newOrderId();
   const pendingCutoff = now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
   const result = await db
     .prepare(
       `INSERT INTO gearswipe_dropship_orders
          (id, gs_id, source_provider, source_sku, product_name, quantity,
-          amount_cents, currency, status, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?
+          amount_cents, currency, status, livemode, hold_key, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?, ?, ?
         WHERE (SELECT COUNT(*) FROM gearswipe_dropship_orders
                 WHERE gs_id = ?
+                  AND COALESCE(livemode, 0) = ?
                   AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
                        OR (status = 'pending' AND created_at > ?))) < ?`,
     )
@@ -166,9 +176,12 @@ export async function reserveDropshipOrder(
       product.source_id,
       productName(product),
       product.approved_selling_price_cents,
+      mode,
+      input.holdKey ?? null,
       now,
       now,
       product.gs_id,
+      mode,
       pendingCutoff,
       product.qty_on_hand,
     )
@@ -217,6 +230,13 @@ export function buildDropshipSessionParams(input: {
   const description = (product.gs_description ?? "").trim();
   return {
     mode: "payment",
+    // Payment methods come from the Stripe Dashboard. Bank debits are left
+    // out: they settle days later and can be returned after the supplier has
+    // already shipped. Cards, Apple Pay, Google Pay and Link stay available.
+    excluded_payment_method_types: ["us_bank_account", "acss_debit", "pay_by_bank", "customer_balance"],
+    // No coupon or promotion code box, ever: the price is the database price.
+    // Any total Stripe reports that differs is flagged by paymentMismatch().
+    allow_promotion_codes: false,
     expires_at: input.sessionExpiresAt,
     line_items: [
       {
@@ -258,6 +278,52 @@ async function expireStripeSessionQuietly(stripe: StripeClientLike, sessionId: s
   }
 }
 
+/**
+ * A one-way hash of the shopper's IP address. Only the hash is stored; it
+ * links one shopper's open checkouts so they can't hold every unit.
+ */
+export async function shopperHoldKey(ip: string | null | undefined): Promise<string | null> {
+  const value = (ip ?? "").trim();
+  if (!value) return null;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`gearswipe-hold:${value}`),
+  );
+  return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * A shopper who comes back to the same item (for example after pressing
+ * Back on Stripe's page) frees their own earlier hold on it first, so a
+ * cancelled checkout doesn't keep the unit for half an hour. The old Stripe
+ * session is closed before the row is released, so it can't be paid later.
+ */
+async function releaseShopperHolds(
+  db: D1Like,
+  stripe: StripeClientLike,
+  input: { holdKey: string; gsId: string; now: number },
+): Promise<void> {
+  const pendingCutoff = input.now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+  const { results } = await db
+    .prepare(
+      `SELECT id, stripe_session_id FROM gearswipe_dropship_orders
+        WHERE hold_key = ? AND gs_id = ? AND status = 'pending' AND created_at > ?`,
+    )
+    .bind(input.holdKey, input.gsId, pendingCutoff)
+    .all<{ id: string; stripe_session_id: string | null }>();
+  for (const row of results ?? []) {
+    if (row.stripe_session_id) {
+      try {
+        await stripe.checkout.sessions.expire?.(row.stripe_session_id);
+      } catch {
+        // Already paid or already closed: leave the row for the webhook.
+        continue;
+      }
+    }
+    await markPendingExpired(db, row.id, input.now);
+  }
+}
+
 export type DropshipCheckoutResult = {
   order: DropshipOrderRow;
   sessionId: string;
@@ -270,6 +336,10 @@ export async function createDropshipCheckoutSession(input: {
   gsId: string;
   origin: string;
   now?: number;
+  /** Whether the Stripe key in use is live; decides which stock count applies. */
+  livemode?: boolean;
+  /** One-way hash of the shopper's IP (see shopperHoldKey); limits open holds. */
+  holdKey?: string | null;
 }): Promise<DropshipCheckoutResult> {
   const now = input.now ?? Date.now();
   const product = await findDropshipProduct(input.db, input.gsId);
@@ -286,12 +356,36 @@ export async function createDropshipCheckoutSession(input: {
     );
   }
 
-  const order = await reserveDropshipOrder(input.db, { product, now });
+  const holdKey = input.holdKey ?? null;
+  if (holdKey) {
+    await releaseShopperHolds(input.db, input.stripe, { holdKey, gsId: product.gs_id, now });
+    const pendingCutoff = now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+    const open = await input.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM gearswipe_dropship_orders
+          WHERE hold_key = ? AND status = 'pending' AND created_at > ?`,
+      )
+      .bind(holdKey, pendingCutoff)
+      .first<{ n: number }>();
+    if (Number(open?.n ?? 0) >= DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER) {
+      throw new DropshipCheckoutError(
+        "too_many_holds",
+        "You already have checkouts open. Finish or close one, then try again in a few minutes.",
+      );
+    }
+  }
+
+  const order = await reserveDropshipOrder(input.db, {
+    product,
+    now,
+    livemode: input.livemode === true,
+    holdKey,
+  });
   if (!order) {
     throw new DropshipCheckoutError("sold_out", `${productName(product)} is sold out.`);
   }
 
-  let session: { id: string; url: string | null };
+  let session: { id: string; url: string | null; livemode?: boolean };
   try {
     session = await input.stripe.checkout.sessions.create(
       buildDropshipSessionParams({
@@ -313,9 +407,11 @@ export async function createDropshipCheckoutSession(input: {
 
   const bound = await input.db
     .prepare(
-      "UPDATE gearswipe_dropship_orders SET stripe_session_id = ?, updated_at = ? WHERE id = ? AND stripe_session_id IS NULL",
+      "UPDATE gearswipe_dropship_orders SET stripe_session_id = ?, livemode = ?, updated_at = ? WHERE id = ? AND stripe_session_id IS NULL",
     )
-    .bind(session.id, now, order.id)
+    // Stripe's own word on the mode wins, so a live buyer never sees the
+    // test-order banner while the payment is still being confirmed.
+    .bind(session.id, (session.livemode ?? input.livemode === true) ? 1 : 0, now, order.id)
     .run();
   if ((bound.meta?.changes ?? 0) === 0) {
     await expireStripeSessionQuietly(input.stripe, session.id);
@@ -324,7 +420,11 @@ export async function createDropshipCheckoutSession(input: {
   }
 
   return {
-    order: { ...order, stripe_session_id: session.id },
+    order: {
+      ...order,
+      stripe_session_id: session.id,
+      livemode: (session.livemode ?? input.livemode === true) ? 1 : 0,
+    },
     sessionId: session.id,
     url: session.url,
   };
@@ -343,6 +443,9 @@ export type DropshipWebhookSession = {
   id: string;
   payment_status?: string | null;
   payment_intent?: string | { id: string } | null;
+  amount_total?: number | null;
+  currency?: string | null;
+  livemode?: boolean | null;
   metadata?: { gearswipe_dropship_order_id?: string | null } | null;
   customer_details?: {
     email?: string | null;
@@ -384,7 +487,13 @@ async function resolveDropshipOrder(
 }
 
 export type DropshipWebhookResult =
-  | { status: "paid"; order: DropshipOrderRow; firstTime: boolean }
+  | {
+      status: "paid";
+      order: DropshipOrderRow;
+      firstTime: boolean;
+      /** Set when what Stripe collected differs from the order's price. */
+      paymentWarning?: string | null;
+    }
   | { status: "awaiting_payment"; order: DropshipOrderRow }
   | { status: "expired"; order: DropshipOrderRow }
   | { status: "order_not_found" };
@@ -392,7 +501,9 @@ export type DropshipWebhookResult =
 /**
  * Record a paid dropship session. Idempotent: a repeated webhook for an
  * order that's already past pending changes nothing and reports
- * firstTime false, so the operator notice goes out once. A paid session
+ * firstTime false. (Emails go out once because of their claim columns in
+ * lib/dropship-notifications.ts; a repeat webhook doesn't retry a failed
+ * email, the admin "resend" action does.) A paid session
  * is recorded even if a late expiry already marked the order expired,
  * because the money arrived and the buyer must be served or refunded.
  */
@@ -436,7 +547,34 @@ export async function recordPaidDropshipSession(
     )
     .run();
   const updated = (await getDropshipOrderById(db, order.id)) ?? order;
-  return { status: "paid", order: updated, firstTime: (result.meta?.changes ?? 0) > 0 };
+  return {
+    status: "paid",
+    order: updated,
+    firstTime: (result.meta?.changes ?? 0) > 0,
+    paymentWarning: paymentMismatch(order, session),
+  };
+}
+
+/**
+ * Compare what Stripe collected with the order's price and currency. The
+ * order is still recorded as paid (the money arrived), but the owner is told
+ * to check before placing it with the supplier.
+ */
+export function paymentMismatch(
+  order: { amount_cents: number; currency: string },
+  session: Pick<DropshipWebhookSession, "amount_total" | "currency">,
+): string | null {
+  const problems: string[] = [];
+  const currency = (session.currency ?? "").toLowerCase();
+  if (currency && currency !== order.currency.toLowerCase()) {
+    problems.push(`Stripe collected ${currency.toUpperCase()}, but the order is in ${order.currency.toUpperCase()}.`);
+  }
+  if (typeof session.amount_total === "number" && session.amount_total !== order.amount_cents) {
+    problems.push(
+      `Stripe collected ${session.amount_total} cents, but the order's price is ${order.amount_cents} cents.`,
+    );
+  }
+  return problems.length ? problems.join(" ") : null;
 }
 
 /**

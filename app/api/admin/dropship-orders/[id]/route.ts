@@ -6,12 +6,20 @@ import {
   cancelDropshipOrder,
   markOrderedWithSupplier,
   markShipped,
+  prepareResend,
+  recordDelay,
   type DropshipAdminResult,
   type DropshipOrderAdminRow,
   type StripeRefundClient,
 } from "@/lib/dropship-orders-admin";
 import { createResendMailSender, dropshipMailOptions } from "@/lib/dropship-mailer";
-import { sendBuyerCancelled, sendBuyerShipped } from "@/lib/dropship-notifications";
+import {
+  sendBuyerCancelled,
+  sendBuyerConfirmation,
+  sendBuyerDelayNotice,
+  sendBuyerShipped,
+  sendOperatorOrderNotice,
+} from "@/lib/dropship-notifications";
 import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
 import {
   assertTestModeSecretKey,
@@ -55,7 +63,7 @@ async function sendQuietly(send: () => Promise<EmailOutcome>, orderId: string): 
   try {
     return await send();
   } catch (error) {
-    console.error("Dropship buyer email failed for order", orderId, error);
+    console.error("Dropship email failed for order", orderId, error);
     return "failed";
   }
 }
@@ -63,10 +71,13 @@ async function sendQuietly(send: () => Promise<EmailOutcome>, orderId: string): 
 /**
  * POST one operator step on a dropship order:
  *   { action: "ordered", supplierOrderRef }
- *   { action: "shipped", carrier, trackingNumber }
+ *   { action: "shipped", carrier, trackingNumber, carrierName? }  (carrierName for "other")
  *   { action: "cancel", refund: boolean, reason? }
- * After a shipped or cancel step the buyer is emailed; a mail failure is
- * reported as `email` and never fails the request.
+ *   { action: "delay", newShipDate: "YYYY-MM-DD", note? }  (FTC Mail Order Rule notice)
+ *   { action: "resend", email: "receipt" | "owner" | "shipped" | "cancelled" }
+ * After a shipped, cancel or delay step the buyer is emailed; resend sends
+ * the chosen email again. A mail failure is reported as `email` and never
+ * fails the request.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const authorization = await authorizeOperator();
@@ -102,6 +113,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const result = await markShipped(db, id, {
       carrier: typeof body?.carrier === "string" ? body.carrier : "",
       trackingNumber: typeof body?.trackingNumber === "string" ? body.trackingNumber : "",
+      carrierName: typeof body?.carrierName === "string" ? body.carrierName : undefined,
     });
     if (!result.ok) return failureResponse(result);
     const order: DropshipOrderAdminRow = result.order;
@@ -161,6 +173,42 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       order.id,
     );
     return Response.json({ ok: true, order, email });
+  }
+
+  if (action === "delay") {
+    const result = await recordDelay(db, id, {
+      newShipDate: typeof body?.newShipDate === "string" ? body.newShipDate : "",
+      note: typeof body?.note === "string" ? body.note : undefined,
+    });
+    if (!result.ok) return failureResponse(result);
+    const order: DropshipOrderAdminRow = result.order;
+    const email = await sendQuietly(
+      () => sendBuyerDelayNotice(db, order, createResendMailSender(), dropshipMailOptions(origin)),
+      order.id,
+    );
+    return Response.json({ ok: true, order, email });
+  }
+
+  if (action === "resend") {
+    const which = typeof body?.email === "string" ? body.email : "";
+    const result = await prepareResend(db, id, { email: which });
+    if (!result.ok) return failureResponse(result);
+    const order: DropshipOrderAdminRow = result.order;
+    const send = createResendMailSender();
+    const mail = dropshipMailOptions(origin);
+    const email = await sendQuietly(() => {
+      switch (which) {
+        case "owner":
+          return sendOperatorOrderNotice(db, order, send, { adminOrdersUrl: `${origin}/admin/orders` });
+        case "receipt":
+          return sendBuyerConfirmation(db, order, send, mail);
+        case "shipped":
+          return sendBuyerShipped(db, order, send, mail);
+        default:
+          return sendBuyerCancelled(db, order, send, { refunded: order.status === "refunded", ...mail });
+      }
+    }, order.id);
+    return Response.json({ ok: true, order, email, resent: which });
   }
 
   return Response.json(

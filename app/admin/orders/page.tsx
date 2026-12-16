@@ -9,7 +9,13 @@ import {
   listDropshipOrders,
   type DropshipOrderAdminRow,
 } from "@/lib/dropship-orders-admin";
-import { normalizeCarrier, orderNumber, trackingUrlFor } from "@/lib/dropship-notifications";
+import {
+  carrierLabelFor,
+  formatShipDate,
+  normalizeCarrier,
+  orderNumber,
+  trackingUrlFor,
+} from "@/lib/dropship-notifications";
 
 // Operator-only surface (the /admin layout enforces requireAdminAuth).
 export const dynamic = "force-dynamic";
@@ -25,13 +31,12 @@ const STATUS_STYLES: Record<string, string> = {
   cancelled: "border-[#deded7] text-[#5f5f59] line-through",
 };
 
-const CARRIER_LABELS: Record<string, string> = {
-  ups: "UPS",
-  usps: "USPS",
-  fedex: "FedEx",
-  dhl: "DHL",
-  other: "Other",
-};
+const OPEN_DISPUTE_STATUSES = new Set([
+  "needs_response",
+  "under_review",
+  "warning_needs_response",
+  "warning_under_review",
+]);
 
 type ShipTo = {
   name?: string | null;
@@ -97,8 +102,9 @@ export default async function AdminOrdersPage({
       <h1 className="mt-4 text-3xl font-semibold">Dropship orders</h1>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-[#5f5f59]">
         Paid orders wait here to be placed with Petra (blind dropship). Record the Petra
-        reference, then the carrier and tracking once it ships; the buyer is emailed on ship and
-        on cancel. Orders marked TEST were paid with a Stripe test card: don&apos;t order those
+        reference, then the carrier and tracking once it ships; the buyer is emailed on ship, on
+        cancel and on a delay notice (which offers a full refund). Use Resend if an email
+        failed. Disputes show in red until they close. Orders marked TEST were paid with a Stripe test card: don&apos;t order those
         from Petra.
       </p>
 
@@ -132,8 +138,10 @@ export default async function AdminOrdersPage({
             const carrier = order.tracking_carrier ? normalizeCarrier(order.tracking_carrier) : null;
             const trackingUrl =
               carrier && order.tracking_ref ? trackingUrlFor(carrier, order.tracking_ref) : null;
+            const carrierLabel = carrierLabelFor(order);
             const shipTo = shipToLines(order);
             const label = orderNumber(order);
+            const disputeOpen = order.dispute_status ? OPEN_DISPUTE_STATUSES.has(order.dispute_status) : false;
             return (
               <li key={order.id} className="border border-[#deded7] bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -144,6 +152,17 @@ export default async function AdminOrdersPage({
                     >
                       {order.status.replace(/_/g, " ")}
                     </span>
+                    {order.dispute_status ? (
+                      <span
+                        className={`border px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] ${
+                          disputeOpen
+                            ? "border-[#b42318] bg-[#fef3f2] text-[#b42318]"
+                            : "border-[#deded7] text-[#5f5f59]"
+                        }`}
+                      >
+                        Dispute: {order.dispute_status.replace(/_/g, " ")}
+                      </span>
+                    ) : null}
                     {order.livemode !== 1 ? (
                       <span className="border border-[#f0b75e] bg-[#fff4e5] px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] text-[#7a4a00]">
                         Test
@@ -209,7 +228,7 @@ export default async function AdminOrdersPage({
                       <dd>
                         {order.tracking_ref ? (
                           <>
-                            {carrier ? `${CARRIER_LABELS[carrier] ?? carrier} ` : ""}
+                            {carrierLabel ? `${carrierLabel} ` : ""}
                             {trackingUrl ? (
                               <a href={trackingUrl} target="_blank" rel="noopener noreferrer" className="underline">
                                 {order.tracking_ref}
@@ -223,6 +242,29 @@ export default async function AdminOrdersPage({
                         )}
                       </dd>
                     </div>
+                    {order.promised_ship_date ? (
+                      <div>
+                        <dt className="text-xs text-[#5f5f59]">Promised ship date</dt>
+                        <dd>
+                          {formatShipDate(order.promised_ship_date)}
+                          <span className="block text-xs text-[#5f5f59]">
+                            {order.delay_notified_at
+                              ? `Buyer told ${formatDate(order.delay_notified_at)}`
+                              : "Delay notice not sent yet"}
+                          </span>
+                        </dd>
+                      </div>
+                    ) : null}
+                    {order.stripe_dispute_id ? (
+                      <div>
+                        <dt className="text-xs text-[#5f5f59]">Dispute</dt>
+                        <dd className="text-xs">
+                          {(order.dispute_status ?? "open").replace(/_/g, " ")}
+                          {order.disputed_at ? ` since ${formatDate(order.disputed_at)}` : ""}
+                          <span className="block text-[#5f5f59]">{order.stripe_dispute_id}</span>
+                        </dd>
+                      </div>
+                    ) : null}
                     {order.paid_at || order.ordered_at || order.shipped_at || order.cancelled_at ? (
                       <div>
                         <dt className="text-xs text-[#5f5f59]">Timeline</dt>
@@ -254,7 +296,9 @@ export default async function AdminOrdersPage({
                   orderLabel={label}
                   status={order.status}
                   currentCarrier={carrier}
+                  currentCarrierLabel={order.tracking_carrier_label}
                   currentTracking={order.tracking_ref}
+                  promisedShipDate={order.promised_ship_date}
                 />
               </li>
             );
