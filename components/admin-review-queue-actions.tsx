@@ -78,8 +78,18 @@ export function AdminReviewQueueActions({ gsId, title, state, dropshipEligible, 
     void post({ action: "set_eligibility", value: next });
   }
 
-  const canApprove = state === "imported" || state === "needs_review";
-  const canReject = state !== "rejected";
+  function onAdvance() {
+    void post({ action: "advance_to_review" });
+  }
+
+  // Mirrors lib/inventory/lifecycle.ts TRANSITIONS exactly — a button that
+  // posts an action the lifecycle table doesn't allow only ever surfaces as
+  // a confusing "always fails" error, never a crash, but it's still wrong.
+  // rejected -> needs_review is the plan's explicit, operator-only
+  // un-reject path (a changed supplier row must never revive it automatically).
+  const canAdvance = state === "imported" || state === "rejected";
+  const canApprove = state === "needs_review";
+  const canReject = state !== "rejected" && state !== "listed";
 
   return (
     <div className="space-y-2">
@@ -104,6 +114,11 @@ export function AdminReviewQueueActions({ gsId, title, state, dropshipEligible, 
         </div>
       ) : (
         <div className="flex flex-wrap gap-1.5">
+          {canAdvance ? (
+            <button type="button" className={buttonClass} disabled={busy} onClick={onAdvance}>
+              {state === "rejected" ? "Un-reject" : "Move to review"}
+            </button>
+          ) : null}
           {canApprove ? (
             <button type="button" className={buttonClass} disabled={busy} onClick={() => setApproving(true)}>
               Approve

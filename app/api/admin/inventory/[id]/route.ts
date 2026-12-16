@@ -12,6 +12,7 @@ import {
   approveRecord,
   rejectRecord,
   setDropshipEligibility,
+  transitionRecord,
 } from "@/lib/inventory/lifecycle";
 import { DROPSHIP_ELIGIBILITY_VALUES, type DropshipEligibility } from "@/lib/inventory/types";
 
@@ -61,6 +62,7 @@ function isPositiveIntegerCents(value: unknown): value is number {
 
 /**
  * POST one lifecycle step on an inventory record:
+ *   { action: "advance_to_review" }                 imported -> needs_review (mechanical checks passed)
  *   { action: "approve", approvedSellingPriceCents, gsTitle?, gsDescription?, category? }
  *     needs_review -> approved (plan §4; the only writer of the selling price)
  *   { action: "reject", reason }                   -> rejected
@@ -93,7 +95,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const now = Date.now();
 
   let result: InventoryActionResult;
-  if (action === "list") {
+  if (action === "advance_to_review") {
+    const store = createD1InventoryStore(d1);
+    result = await runLifecycleAction("needs_review", () =>
+      transitionRecord(store, id, "needs_review", now),
+    );
+  } else if (action === "list") {
     result = await listInventoryRecord(db, id, { now, operator });
   } else if (action === "unlist") {
     result = await unlistInventoryRecord(db, id, { now, operator });
