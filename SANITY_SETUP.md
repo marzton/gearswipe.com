@@ -409,8 +409,9 @@ NEXTAUTH_URL=https://gearswipe.com
 ```
 
 > **Production note:** `.env.local` is for local development only. The
-> deployed Worker reads `EMAIL_FROM` (and the other variables above) from the
-> Cloudflare dashboard — Workers & Pages → gearswipe → Settings → Variables
+> deployed Worker reads the production email settings (`EMAIL_FROM` and
+> `RESEND_API_KEY`) from the Cloudflare dashboard — Workers & Pages → gearswipe → Settings → Variables and Secrets. Do **not** add those variables to
+> `wrangler.toml`: it deliberately has no `[vars]` block. See DEPLOYMENT.md § Dashboard Configuration.
 > and Secrets. Do **not** add them to `wrangler.toml`: it deliberately has no
 > `[vars]` block, and the dashboard is the single source for production
 > environment variables. See DEPLOYMENT.md § Dashboard Configuration.
