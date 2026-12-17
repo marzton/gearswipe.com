@@ -16,6 +16,9 @@ export function LegalLayout({ title, eyebrow, children }: LegalLayoutProps) {
             GearSwipe
           </Link>
           <nav aria-label="Legal navigation" className="flex flex-wrap gap-4 text-sm text-[#5f5f59]">
+            <Link href="/faq" className="hover:text-[#FF5A1F]">FAQ</Link>
+            <Link href="/shipping" className="hover:text-[#FF5A1F]">Shipping</Link>
+            <Link href="/returns" className="hover:text-[#FF5A1F]">Returns</Link>
             <Link href="/privacy" className="hover:text-[#FF5A1F]">Privacy</Link>
             <Link href="/terms" className="hover:text-[#FF5A1F]">Terms</Link>
             <Link href="/accessibility" className="hover:text-[#FF5A1F]">Accessibility</Link>

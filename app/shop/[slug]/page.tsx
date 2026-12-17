@@ -1,15 +1,21 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { findStoreProduct } from "../../../lib/store-catalog";
+import { DropshipBuyButton } from "../../../components/dropship-buy-button";
+import { getRuntimeEnv } from "../../../db";
+import type { D1Like } from "../../../lib/license-pool";
+import { findShopProduct } from "../../../lib/shop-catalog";
+import { SiteHeader } from "../../../components/SiteHeader";
+import { SiteFooter } from "../../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Shared object page for the public store catalog, rendered from catalog
  * data by slug (AGENTS.md storefront publishing boundary: products are
- * data, never per-product routes). Only `storeProducts` resolve here —
- * preview products (lib/store-catalog.ts `previewStoreProducts`) are not
- * public and return 404 until they are cleared and promoted.
+ * data, never per-product routes). Only `storeProducts` and operator-listed
+ * inventory records (lib/shop-catalog.ts) resolve here — preview products
+ * (lib/store-catalog.ts `previewStoreProducts`) are not public and return
+ * 404 until they are cleared and promoted.
  */
 export default async function ShopProductPage({
   params,
@@ -17,20 +23,18 @@ export default async function ShopProductPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const product = findStoreProduct(slug);
+  const product = await findShopProduct(getRuntimeEnv()?.DB as unknown as D1Like | undefined, slug);
   if (!product) notFound();
 
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
-      <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
-            Gearswipe
-          </Link>
+    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+      <SiteHeader />
+      <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex justify-end py-4">
           <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
             Back to shop
           </Link>
-        </header>
+        </div>
 
         <section className="py-8">
           <div className="flex items-center gap-3">
@@ -79,7 +83,7 @@ export default async function ShopProductPage({
               <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
                 {product.actionType === "quote"
                   ? "Pricing"
-                  : product.actionType === "external"
+                  : product.actionType === "external" || product.actionType === "dropship"
                     ? "Price"
                     : "From"}
               </p>
@@ -101,6 +105,8 @@ export default async function ShopProductPage({
                   Not yet available
                 </span>
               )
+            ) : product.actionType === "dropship" ? (
+              <DropshipBuyButton productId={product.id} label={product.actionLabel} />
             ) : product.actionType === "quote" ? (
               <Link
                 href="/build/custom-pc"
@@ -119,6 +125,7 @@ export default async function ShopProductPage({
           </div>
         </section>
       </div>
+      <SiteFooter />
     </main>
   );
 }

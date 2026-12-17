@@ -1,4 +1,6 @@
 import { getRuntimeEnv } from "@/db";
+import { getDropshipOrderBySessionId } from "@/lib/dropship-checkout";
+import { carrierLabelFor, normalizeCarrier, orderNumber, trackingUrlFor } from "@/lib/dropship-notifications";
 import {
   getLicenseKeyById,
   getOrderByStripeSessionId,
@@ -30,6 +32,40 @@ export async function GET(request: Request) {
 
   const order = await getOrderByStripeSessionId(db, sessionId);
   if (!order) {
+    const dropship = (await getDropshipOrderBySessionId(db, sessionId).catch(() => null)) as
+      | (Awaited<ReturnType<typeof getDropshipOrderBySessionId>> & {
+          tracking_carrier?: string | null;
+          tracking_carrier_label?: string | null;
+          tracking_ref?: string | null;
+          livemode?: number | null;
+        })
+      | null;
+    if (dropship) {
+      const carrier = dropship.tracking_carrier ? normalizeCarrier(dropship.tracking_carrier) : null;
+      return Response.json({
+        ok: true,
+        order: {
+          id: dropship.id,
+          number: orderNumber(dropship),
+          kind: "dropship",
+          // Only an order Stripe marked as test shows the test banner.
+          testMode: dropship.livemode === 0,
+          tracking:
+            dropship.status === "shipped" && dropship.tracking_ref
+              ? {
+                  carrier: carrierLabelFor(dropship) ?? carrier ?? "other",
+                  number: dropship.tracking_ref,
+                  url: carrier ? trackingUrlFor(carrier, dropship.tracking_ref) : null,
+                }
+              : null,
+          productId: dropship.gs_id,
+          productName: dropship.product_name,
+          amountCents: dropship.amount_cents,
+          status: dropship.status,
+          licenseKey: null,
+        },
+      });
+    }
     return Response.json({ ok: false, message: "Order not found." }, { status: 404 });
   }
 
@@ -43,6 +79,7 @@ export async function GET(request: Request) {
     ok: true,
     order: {
       id: order.id,
+      kind: "license",
       productId: order.product_id,
       productName: product?.name ?? order.product_id,
       amountCents: order.amount_cents,

@@ -88,6 +88,12 @@ export default function AdminDashboard() {
               <section className="gs-admin-card">
                 <h2>MANAGEMENT</h2>
                 <nav className="gs-admin-nav">
+                  <Link href="/admin/store" className="gs-admin-link">
+                    Store →
+                  </Link>
+                  <Link href="/admin/orders" className="gs-admin-link">
+                    Orders →
+                  </Link>
                   <Link href="/admin/field-tests" className="gs-admin-link">
                     Field Tests →
                   </Link>
