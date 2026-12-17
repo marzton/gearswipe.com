@@ -3,10 +3,16 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { parsePetraFeed } from "../lib/inventory/petra.ts";
-import { loadListed, planStockRefresh } from "../scripts/petra-stock-refresh.mjs";
+import {
+  loadListed,
+  planStockRefresh,
+} from "../scripts/petra-stock-refresh.mjs";
 
 const FEED = parsePetraFeed(
-  readFileSync(new URL("./fixtures/petra-prodlist-2026-12-10.csv", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("./fixtures/petra-prodlist-2026-12-10.csv", import.meta.url),
+    "utf8",
+  ),
   "petra-prodlist-2026-12-10.csv",
 );
 const NOW = Date.UTC(2026, 11, 17, 14, 0, 0);
@@ -27,7 +33,10 @@ function listedFor(sku, overrides = {}) {
     po_eta_date: row.poEtaDate,
     dealer_cost_cents: row.dealerCostCents,
     map_cents: row.mapCents,
-    approved_selling_price_cents: Math.max(row.mapCents ?? 0, (row.dealerCostCents ?? 0) + 100),
+    approved_selling_price_cents: Math.max(
+      row.mapCents ?? 0,
+      (row.dealerCostCents ?? 0) + 100,
+    ),
     ...overrides,
   };
 }
@@ -39,28 +48,65 @@ test("refreshes stock only, with the new check time, for listed items in the fil
   const { updates, held, sql } = planStockRefresh(FEED.rows, listed, NOW);
   assert.equal(held.length, 0);
   assert.equal(updates.length, 2);
-  for (const statement of sql) {
-    assert.match(statement, /^UPDATE inventory_records SET qty_on_hand = \d+, po_eta_date = (NULL|'[\d-]+'), availability_checked_at = \d+ WHERE gs_id = 'inv_\w+' AND state = 'listed';$/);
-    assert.ok(statement.includes(`availability_checked_at = ${NOW}`));
-    assert.doesNotMatch(statement, /price|cost|title|state =\s*'(?!listed)/i);
-  }
+  sql.forEach((statement, i) => {
+    const [setPart, wherePart] = statement.split(" WHERE ");
+    assert.match(
+      setPart,
+      /^UPDATE inventory_records SET qty_on_hand = \d+, po_eta_date = (NULL|'[\d-]+'), /,
+    );
+    assert.ok(
+      setPart.includes(
+        `availability_checked_at = ${NOW}, retrieved_at = ${NOW}`,
+      ),
+    );
+    // The new stock carries the new file's evidence.
+    const row = feedRow(updates[i].record.source_id);
+    assert.ok(
+      setPart.includes(`source_evidence_ref = '${row.sourceEvidenceRef}'`),
+    );
+    assert.ok(
+      setPart.includes(`source_payload_hash = '${row.sourcePayloadHash}'`),
+    );
+    assert.ok(setPart.includes("normalization_version = 'petra-csv-v1'"));
+    // Nothing about price, cost, title or state is ever set.
+    assert.doesNotMatch(setPart, /price|cost|title|state/i);
+    // A stale export fails closed: the approved price must still match.
+    assert.equal(
+      wherePart,
+      `gs_id = '${updates[i].record.gs_id}' AND state = 'listed' AND approved_selling_price_cents = ${updates[i].record.approved_selling_price_cents};`,
+    );
+  });
   assert.equal(updates[0].qty, feedRow(SKUS[0]).qtyOnHand);
 });
 
 test("holds an item whose new Petra cost reaches the approved price", () => {
   const record = listedFor("PIOTSA2000LB");
   const rows = FEED.rows.map((r) =>
-    r.sourceId === "PIOTSA2000LB" ? { ...r, dealerCostCents: record.approved_selling_price_cents } : r,
+    r.sourceId === "PIOTSA2000LB"
+      ? { ...r, dealerCostCents: record.approved_selling_price_cents }
+      : r,
   );
   const { updates, held } = planStockRefresh(rows, [record], NOW);
   assert.equal(updates.length, 0);
   assert.match(held[0].reason, /cost/);
 });
 
+test("holds an item whose Petra cost is blank in the new file", () => {
+  const record = listedFor("PIOTSA2000LB");
+  const rows = FEED.rows.map((r) =>
+    r.sourceId === "PIOTSA2000LB" ? { ...r, dealerCostCents: null } : r,
+  );
+  const { updates, held } = planStockRefresh(rows, [record], NOW);
+  assert.equal(updates.length, 0);
+  assert.match(held[0].reason, /blank or unreadable/);
+});
+
 test("holds an item whose new MAP is above the approved price", () => {
   const record = listedFor("PIOTSA2000LB");
   const rows = FEED.rows.map((r) =>
-    r.sourceId === "PIOTSA2000LB" ? { ...r, mapCents: record.approved_selling_price_cents + 1 } : r,
+    r.sourceId === "PIOTSA2000LB"
+      ? { ...r, mapCents: record.approved_selling_price_cents + 1 }
+      : r,
   );
   const { updates, held } = planStockRefresh(rows, [record], NOW);
   assert.equal(updates.length, 0);
@@ -70,7 +116,9 @@ test("holds an item whose new MAP is above the approved price", () => {
 test("holds an item missing from the file and notes a sold-out one", () => {
   const missing = listedFor("PIOTSA2000LB", { source_id: "NOT-IN-FILE" });
   const soldOut = listedFor("HBSF20G5SIOT");
-  const rows = FEED.rows.map((r) => (r.sourceId === "HBSF20G5SIOT" ? { ...r, qtyOnHand: -3 } : r));
+  const rows = FEED.rows.map((r) =>
+    r.sourceId === "HBSF20G5SIOT" ? { ...r, qtyOnHand: -3 } : r,
+  );
   const { updates, held } = planStockRefresh(rows, [missing, soldOut], NOW);
   assert.equal(held[0].reason, "not in this Petra file");
   assert.equal(updates[0].qty, 0);
@@ -85,9 +133,16 @@ test("reads listed rows from a D1 response or a plain array, and rejects a bad c
 });
 
 test("the new check time comes from Petra's Generated stamp, not the clock", async () => {
-  const { generatedStampToEpochMs } = await import("../scripts/petra-stock-refresh.mjs");
+  const { generatedStampToEpochMs } =
+    await import("../scripts/petra-stock-refresh.mjs");
   // Dec 10 import stored 1796916000000 for "Generated 12-10-2026 at 10:20:01am".
-  assert.equal(generatedStampToEpochMs("Generated 12-10-2026 at 10:20:01am"), 1796916001000);
-  assert.equal(generatedStampToEpochMs("Generated 12-17-2026 at 1:05:00pm"), Date.UTC(2026, 11, 17, 18, 5, 0));
+  assert.equal(
+    generatedStampToEpochMs("Generated 12-10-2026 at 10:20:01am"),
+    1796916001000,
+  );
+  assert.equal(
+    generatedStampToEpochMs("Generated 12-17-2026 at 1:05:00pm"),
+    Date.UTC(2026, 11, 17, 18, 5, 0),
+  );
   assert.equal(generatedStampToEpochMs(null), null);
 });
