@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { SiteHeader } from '../../../components/SiteHeader';
+import { SiteFooter } from '../../../components/SiteFooter';
 
 interface ComparisonProduct {
   id: string;
@@ -68,7 +70,9 @@ export default function ComparisonDetailPage({ params }: { params: { slug: strin
   if (!comparison) return <div>Comparison not found</div>;
 
   return (
-    <article className="gs-comparison-detail">
+    <>
+      <SiteHeader />
+      <article className="gs-comparison-detail">
       <div className="gs-container">
         <header className="gs-article-header">
           <h1 className="gs-article-title">{comparison.title}</h1>
@@ -207,6 +211,8 @@ export default function ComparisonDetailPage({ params }: { params: { slug: strin
           line-height: 1.6;
         }
       `}</style>
-    </article>
+      </article>
+      <SiteFooter />
+    </>
   );
 }

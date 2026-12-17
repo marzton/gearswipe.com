@@ -81,26 +81,26 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
       throw new Error(JSON.stringify(error))
     }
 
-    const data = await response.json()
+    const data = (await response.json()) as { id?: unknown }
+    if (typeof data?.id !== 'string' || data.id.length === 0) {
+      throw new Error('Resend response missing message id')
+    }
 
-    // Log successful send (optional - implement D1 logging if needed)
-    console.log(`Email sent: ${data.id} to ${to}`)
+    console.log(`Email sent: ${data.id}`)
 
     return {
       success: true,
       messageId: data.id,
     }
   } catch (error) {
+    // A failed send is reported, never thrown: callers decide what a
+    // missed email means for them.
     const errorMessage = error instanceof Error ? error.message : String(error)
     console.error(`Email send failed: ${errorMessage}`)
-
-    if (typeof data?.id !== 'string' || data.id.length === 0) {
-      throw new Error('Resend response missing message id')
-    }
-
     return {
-      success: true,
-      messageId: data.id,
+      success: false,
+      reason: 'provider_error',
+      error: errorMessage,
     }
   }
 }

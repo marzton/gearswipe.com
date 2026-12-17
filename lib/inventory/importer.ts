@@ -26,6 +26,7 @@ import {
  *   values stay approved values.
  * - The one change any re-import may always make is retrieval metadata
  *   (`retrieved_at`, the payload hash / evidence ref of the latest sighting,
+ *   the normalization version that produced the latest sighting,
  *   mechanical-check flags of the latest sighting). `availability_checked_at`
  *   refreshes only when the stored availability is actually current after
  *   the run — i.e. the row was unchanged, or the record was unapproved and
@@ -37,6 +38,14 @@ import {
  * - A source ID repeated inside one feed is processed once — the first
  *   occurrence wins; later occurrences are counted and skipped, never
  *   allowed to silently overwrite the first or diff against it.
+ * - Re-importing the same changed feed does not stack duplicate pending
+ *   proposals: because a parked change leaves stored values untouched, the
+ *   identical feed diffs identically on every run, so an exact pending
+ *   proposal (same record, same field/from/to set) is filed once and
+ *   counted as deduped thereafter. A genuinely different change still
+ *   files. Only *pending* proposals dedupe — a dismissed proposal was
+ *   adjudicated, and the still-differing feed re-files it for a fresh
+ *   decision.
  * - Failure semantics: any error after the run is created finalizes the
  *   run as `failed` (progress counts plus the error) before the error
  *   propagates — a run is never stranded at `running`. Writes committed
@@ -92,6 +101,18 @@ function diffRecord(existing: InventoryRecord, row: NormalizedSourceRow): FieldC
   return changes;
 }
 
+/**
+ * Identity of a pending proposal for dedupe: the record plus its exact
+ * field/from/to set, order-insensitive. Two proposals are duplicates only
+ * when every change matches — a different `to` value is a new proposal.
+ */
+function pendingProposalKey(gsId: string, changes: FieldChange[]): string {
+  const canonical = changes
+    .map((c) => [c.field, c.from, c.to] as const)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  return `${gsId}\n${JSON.stringify(canonical)}`;
+}
+
 export async function importFeed(store: InventoryStore, options: ImportFeedOptions): Promise<ImportRun> {
   const { sourceProvider, sourceRef, rows, now } = options;
   const runId = `run_${globalThis.crypto.randomUUID()}`;
@@ -117,6 +138,12 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
   const skipped: string[] = [];
   const seenSourceIds = new Set<string>();
   let duplicateRowsInFeed = 0;
+  let proposalsDeduped = 0;
+  // Keys of proposals already pending, loaded lazily on the first
+  // proposal-filing row (most runs file none) and kept current as this
+  // run files new ones — one extra store read per run at most, never
+  // per-row.
+  let pendingProposalKeys: Set<string> | null = null;
 
   try {
     // Preload the provider's existing records once and index them by
@@ -230,6 +257,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         sourcePayloadHash: row.sourcePayloadHash,
         sourceEvidenceRef: row.sourceEvidenceRef,
         retrievedAt: now,
+        normalizationVersion: options.normalizationVersion,
         checkFlags: flags,
       };
       if (existing.sourceMissingSince !== null) patch.sourceMissingSince = null;
@@ -251,17 +279,33 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
       } else {
         // Operator-acted record: file the change as a pending proposal and
         // leave every stored value — approved or rejected — exactly as it was.
-        await store.addProposal({
-          id: `prop_${globalThis.crypto.randomUUID()}`,
-          gsId: existing.gsId,
-          runId,
-          changes,
-          status: "pending",
-          createdAt: now,
-          resolvedAt: null,
-          resolvedBy: null,
-        });
-        run.proposalsCreated += 1;
+        // The identical change already pending is not filed twice: stored
+        // values did not move, so every re-import of this feed would
+        // otherwise stack another copy for the operator to adjudicate.
+        if (pendingProposalKeys === null) {
+          pendingProposalKeys = new Set(
+            (await store.listProposals())
+              .filter((p) => p.status === "pending")
+              .map((p) => pendingProposalKey(p.gsId, p.changes)),
+          );
+        }
+        const key = pendingProposalKey(existing.gsId, changes);
+        if (pendingProposalKeys.has(key)) {
+          proposalsDeduped += 1;
+        } else {
+          await store.addProposal({
+            id: `prop_${globalThis.crypto.randomUUID()}`,
+            gsId: existing.gsId,
+            runId,
+            changes,
+            status: "pending",
+            createdAt: now,
+            resolvedAt: null,
+            resolvedBy: null,
+          });
+          pendingProposalKeys.add(key);
+          run.proposalsCreated += 1;
+        }
         await store.updateRecord(existing.gsId, patch);
       }
     }
@@ -276,7 +320,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
 
     run.status = "completed";
     run.finishedAt = now;
-    run.detail = { flagCounts, skipped, duplicateRowsInFeed };
+    run.detail = { flagCounts, skipped, duplicateRowsInFeed, proposalsDeduped };
     await store.finishRun(runId, run);
   } catch (error) {
     // Never strand a run at "running": record it failed — with the
@@ -290,6 +334,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
       flagCounts,
       skipped,
       duplicateRowsInFeed,
+      proposalsDeduped,
       error: error instanceof Error ? error.message : String(error),
     };
     try {

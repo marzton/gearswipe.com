@@ -61,7 +61,7 @@ export function addToCart(productId: string, quantity = 1) {
   // external listing (or not yet available), never through GearSwipe
   // checkout or the checkout-request flow.
   const product = findStoreProduct(productId);
-  if (product?.actionType === "external") return;
+  if (product?.actionType === "external" || product?.actionType === "dropship") return;
 
   const current = readCart();
   const nextQuantity = normalizeQuantity(quantity);
@@ -105,7 +105,7 @@ export function summarizeCart(entries: CartEntry[]): CartSummary {
       if (!product) return null;
       // External-purchase products never appear as cart lines, even if a
       // stale or hand-edited cart entry names one.
-      if (product.actionType === "external") return null;
+      if (product.actionType !== "buy" && product.actionType !== "quote") return null;
 
       const quantity = normalizeQuantity(entry.quantity);
       const lineTotalCents =
@@ -120,7 +120,7 @@ export function summarizeCart(entries: CartEntry[]): CartSummary {
         priceCents: product.priceCents,
         description: product.description,
         lineTotalCents,
-        actionType: product.actionType,
+        actionType: product.actionType as CartLine["actionType"],
       } satisfies CartLine;
     })
     .filter((item): item is CartLine => item !== null);

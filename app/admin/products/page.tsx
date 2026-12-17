@@ -1,188 +1,250 @@
-import React from 'react'
-import Link from 'next/link'
+import { getRuntimeEnv } from "@/db";
+import type { D1Like } from "@/lib/license-pool";
+import { loadReviewQueueRows, type ReviewQueueRow } from "@/lib/inventory/review-queue";
+import type { MerchandisingTag } from "@/lib/inventory/merchandising";
+import { AdminReviewQueueActions } from "@/components/admin-review-queue-actions";
 
-type HeroImageStatus =
-  | 'submitted'
-  | 'rights_unknown'
-  | 'source_verified'
-  | 'license_reviewed'
-  | 'approved'
-  | 'published'
+// Operator-only surface (the /admin layout enforces requireAdminAuth). This is
+// the Phase 1 review queue (docs/INVENTORY-MANAGER-PLAN.md §8): every
+// non-rejected inventory record, source evidence beside the GearSwipe
+// fields, curation signals, and the approve/reject/eligibility actions.
+// Pushing to Medusa (plan §7) requires MEDUSA_STORE_ORIGIN and
+// MEDUSA_ADMIN_SECRET_KEY to be set (see lib/inventory/medusa-admin.ts); the
+// push button reports "not configured" clearly when they aren't.
+export const dynamic = "force-dynamic";
+export const metadata = { robots: { index: false, follow: false } };
 
-type Product = {
-  id: string
-  sku: string
-  name: string
-  category: string
-  price: number
-  heroImageStatus: HeroImageStatus | null
-  published: boolean
-  vendor: string | null
+const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+function formatCents(cents: number | null | undefined): string {
+  return cents === null || cents === undefined ? "—" : money.format(cents / 100);
 }
 
-// Mock product data
-const mockProducts: Product[] = [
-  {
-    id: '1',
-    sku: 'PC-GAMING-001',
-    name: 'High-End Gaming PC Build',
-    category: 'pc_builds',
-    price: 3500,
-    heroImageStatus: 'approved',
-    published: true,
-    vendor: 'Dell Technologies',
-  },
-  {
-    id: '2',
-    sku: 'PC-WORKSTATION-001',
-    name: 'Professional Workstation Build',
-    category: 'pc_builds',
-    price: 5200,
-    heroImageStatus: 'approved',
-    published: true,
-    vendor: 'Dell Technologies',
-  },
-  {
-    id: '3',
-    sku: 'ANTI-NORTON-001',
-    name: 'Norton 360 Deluxe License',
-    category: 'antivirus_software',
-    price: 49.99,
-    heroImageStatus: 'approved',
-    published: true,
-    vendor: null,
-  },
-  {
-    id: '4',
-    sku: 'PC-BUDGET-001',
-    name: 'Budget Gaming Build',
-    category: 'pc_builds',
-    price: 1800,
-    heroImageStatus: 'rights_unknown',
-    published: false,
-    vendor: 'TechSupply Inc',
-  },
-  {
-    id: '5',
-    sku: 'ANTI-MCAFEE-001',
-    name: 'McAfee Total Protection',
-    category: 'antivirus_software',
-    price: 39.99,
-    heroImageStatus: null,
-    published: false,
-    vendor: null,
-  },
-  {
-    id: '6',
-    sku: 'PC-STREAMING-001',
-    name: 'Content Creator Build',
-    category: 'pc_builds',
-    price: 4200,
-    heroImageStatus: 'submitted',
-    published: false,
-    vendor: 'NVIDIA',
-  },
-]
+function formatDate(ms: number | null | undefined): string {
+  if (!ms) return "—";
+  return new Date(ms).toLocaleDateString("en-US", {
+    timeZone: "America/New_York",
+    month: "short",
+    day: "numeric",
+  });
+}
 
-export default function ProductsPage() {
+const STATE_LABELS: Record<string, string> = {
+  imported: "Imported",
+  needs_review: "Needs review",
+  approved: "Approved",
+  pushed_draft: "Draft",
+  listed: "Listed",
+  rejected: "Rejected",
+};
+
+const TAG_LABELS: Record<MerchandisingTag, { label: string; className: string }> = {
+  hot: { label: "Hot", className: "bg-[#fdecea] text-[#b42318]" },
+  new: { label: "New", className: "bg-[#eef4ff] text-[#1849a9]" },
+  deal: { label: "Deal", className: "bg-[#fff6e5] text-[#7a4a00]" },
+  holiday_potential: { label: "Holiday pick", className: "bg-[#eafaf0] text-[#067647]" },
+};
+
+function TagBadges({ tags }: { tags: MerchandisingTag[] }) {
+  if (tags.length === 0) return <span className="text-xs text-[#8b8d8f]">—</span>;
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold mb-2">Products</h1>
-          <p className="text-gray-400">Manage product catalog</p>
-        </div>
-        <Link href="/admin/products/new">
-          <button className="px-4 py-2 bg-purple-600 hover:bg-purple-700 rounded-lg text-sm font-medium transition">
-            Add Product
-          </button>
-        </Link>
-      </div>
-
-      {/* Products Table */}
-      <div className="border border-gray-800 rounded-lg overflow-hidden bg-gray-900/50">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-800/50 border-b border-gray-800">
-            <tr>
-              <th className="px-6 py-3 text-left font-semibold">SKU</th>
-              <th className="px-6 py-3 text-left font-semibold">Product Name</th>
-              <th className="px-6 py-3 text-left font-semibold">Category</th>
-              <th className="px-6 py-3 text-left font-semibold">Price</th>
-              <th className="px-6 py-3 text-left font-semibold">Hero Image</th>
-              <th className="px-6 py-3 text-left font-semibold">Published</th>
-              <th className="px-6 py-3 text-left font-semibold">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {mockProducts.map((product) => (
-              <tr key={product.id} className="border-b border-gray-800/50 hover:bg-gray-800/20 transition">
-                <td className="px-6 py-4 font-mono text-xs text-purple-400">{product.sku}</td>
-                <td className="px-6 py-4 text-gray-300">{product.name}</td>
-                <td className="px-6 py-4 text-gray-400 text-sm">{product.category.replace(/_/g, ' ')}</td>
-                <td className="px-6 py-4 font-semibold text-gray-300">${product.price.toLocaleString()}</td>
-                <td className="px-6 py-4">
-                  {product.heroImageStatus ? (
-                    <HeroImageBadge status={product.heroImageStatus} />
-                  ) : (
-                    <span className="text-xs text-gray-500">No image</span>
-                  )}
-                </td>
-                <td className="px-6 py-4">
-                  <span
-                    className={`px-2 py-1 rounded text-xs font-medium ${
-                      product.published
-                        ? 'bg-green-500/20 text-green-400'
-                        : 'bg-gray-500/20 text-gray-400'
-                    }`}
-                  >
-                    {product.published ? 'Published' : 'Draft'}
-                  </span>
-                </td>
-                <td className="px-6 py-4">
-                  <div className="flex gap-2">
-                    <Link
-                      href={`/admin/products/${product.id}`}
-                      className="text-purple-400 hover:text-purple-300 text-xs font-medium"
-                    >
-                      Edit
-                    </Link>
-                    <button className="text-gray-500 hover:text-gray-400 text-xs">
-                      Delete
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Legend */}
-      <div className="border border-gray-800 rounded-lg p-4 bg-gray-900/50 text-sm text-gray-400">
-        <p className="font-semibold text-gray-300 mb-2">Publishing Rules:</p>
-        <ul className="space-y-1 text-xs">
-          <li>✓ Can only publish if hero image status is &quot;approved&quot;</li>
-          <li>✓ Cannot publish if hero image status is &quot;rights_unknown&quot; or &quot;submitted&quot;</li>
-          <li>✓ Cannot publish if hero image is expired</li>
-        </ul>
-      </div>
+    <div className="flex flex-wrap gap-1">
+      {tags.map((tag) => (
+        <span
+          key={tag}
+          className={`rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.08em] ${TAG_LABELS[tag].className}`}
+        >
+          {TAG_LABELS[tag].label}
+        </span>
+      ))}
     </div>
-  )
+  );
 }
 
-function HeroImageBadge({ status }: { status: HeroImageStatus }) {
-  const colors: Record<HeroImageStatus, string> = {
-    submitted: 'bg-blue-500/20 text-blue-400',
-    rights_unknown: 'bg-red-500/20 text-red-400',
-    source_verified: 'bg-cyan-500/20 text-cyan-400',
-    license_reviewed: 'bg-orange-500/20 text-orange-400',
-    approved: 'bg-green-500/20 text-green-400',
-    published: 'bg-purple-500/20 text-purple-400',
+function RowImage({ row }: { row: ReviewQueueRow }) {
+  if (row.imagePath) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={row.imagePath} alt="" className="h-12 w-12 border border-[#deded7] object-cover" />;
+  }
+  if (row.sourceUrl) {
+    return (
+      <a
+        href={row.sourceUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="flex h-12 w-12 items-center justify-center border border-dashed border-[#deded7] text-[9px] uppercase text-[#8b8d8f] hover:border-[#111111] hover:text-[#111111]"
+        title="View source evidence image — not yet listed, so it isn't served from GearSwipe's own storage"
+      >
+        Source ↗
+      </a>
+    );
+  }
+  return <div className="h-12 w-12 border border-dashed border-[#deded7]" />;
+}
+
+function getInventoryDb(): D1Like | null {
+  return (getRuntimeEnv()?.DB as unknown as D1Like | undefined) ?? null;
+}
+
+export default async function ProductsPage() {
+  const db = getInventoryDb();
+  if (!db) {
+    return (
+      <main className="mx-auto max-w-6xl p-6 text-[#111111]">
+        <h1 className="text-3xl font-bold">Products</h1>
+        <p className="mt-3 border border-[#deded7] bg-[#fafaf8] p-4 text-sm">
+          Database unavailable. Check the DB binding.
+        </p>
+      </main>
+    );
   }
 
+  const now = Date.now();
+  const rows = await loadReviewQueueRows(db, { now });
+
+  const counts = rows.reduce<Record<string, number>>((acc, row) => {
+    acc[row.state] = (acc[row.state] ?? 0) + 1;
+    return acc;
+  }, {});
+
   return (
-    <span className={`px-2 py-1 rounded text-xs font-medium ${colors[status] || 'bg-gray-800 text-gray-400'}`}>
-      {status.replace(/_/g, ' ')}
-    </span>
-  )
+    <main className="mx-auto max-w-[1400px] p-6 text-[#111111]">
+      <div>
+        <h1 className="text-3xl font-bold">Products</h1>
+        <p className="mt-1 text-sm text-[#5f5f59]">
+          Supplier intake → review → approval → Medusa draft → list, per docs/INVENTORY-MANAGER-PLAN.md.
+          Nothing here reaches Medusa or /shop without an explicit operator step at each stage.
+        </p>
+        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs uppercase tracking-[0.1em] text-[#8b8d8f]">
+          {Object.entries(STATE_LABELS).map(([state, label]) =>
+            counts[state] ? (
+              <span key={state}>
+                {label}: <span className="font-semibold text-[#111111]">{counts[state]}</span>
+              </span>
+            ) : null,
+          )}
+        </p>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="mt-6 border border-[#deded7] bg-[#fafaf8] p-4 text-sm">
+          No inventory records yet. Run an importer (e.g. scripts/inventory-import.mjs for Petra) to pull
+          supplier rows into the review queue.
+        </p>
+      ) : (
+        <div className="mt-6 overflow-x-auto border border-[#deded7] bg-white">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-[#deded7] text-xs uppercase tracking-[0.12em] text-[#5f5f59]">
+              <tr>
+                <th className="p-2" />
+                <th className="p-2">Item</th>
+                <th className="p-2">State</th>
+                <th className="p-2 text-right">Cost</th>
+                <th className="p-2 text-right">MSRP / MAP</th>
+                <th className="p-2 text-right">Approved price</th>
+                <th className="p-2 text-right">Lead time</th>
+                <th className="p-2 text-right">Stock</th>
+                <th className="p-2">Tags</th>
+                <th className="p-2 text-right">7d sales</th>
+                <th className="p-2 text-right">7d PnL</th>
+                <th className="p-2 text-right">All-time PnL</th>
+                <th className="p-2" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#ededeb]">
+              {rows.map((row) => {
+                const title = (row.gsTitle ?? "").trim() || row.sourceTitle;
+                const description = row.gsDescription ?? row.sourceDescription;
+                return (
+                  <tr key={row.gsId} className="align-top">
+                    <td className="p-2">
+                      <RowImage row={row} />
+                    </td>
+                    <td className="max-w-[22rem] p-2">
+                      <p className="font-medium">{title}</p>
+                      {description ? (
+                        <p className="mt-0.5 line-clamp-2 text-xs text-[#5f5f59]">{description}</p>
+                      ) : null}
+                      <p className="mt-0.5 text-xs text-[#8b8d8f]">
+                        {row.sourceProvider} · {row.sourceId}
+                        {row.category ? ` · ${row.category}` : ""}
+                      </p>
+                      {row.rejectionReason ? (
+                        <p className="mt-0.5 text-xs text-[#b42318]">Rejected: {row.rejectionReason}</p>
+                      ) : null}
+                    </td>
+                    <td className="p-2">
+                      {STATE_LABELS[row.state] ?? row.state}
+                      <span className="block text-xs text-[#8b8d8f]">
+                        since {formatDate(row.stateChangedAt)}
+                      </span>
+                      {row.medusaProductId ? (
+                        <span className="block text-xs text-[#8b8d8f]">Medusa: {row.medusaProductId}</span>
+                      ) : null}
+                    </td>
+                    <td className="p-2 text-right">{formatCents(row.dealerCostCents)}</td>
+                    <td className="p-2 text-right">
+                      {formatCents(row.msrpCents)}
+                      <span className="block text-xs text-[#8b8d8f]">{formatCents(row.mapCents)}</span>
+                    </td>
+                    <td className="p-2 text-right">{formatCents(row.approvedSellingPriceCents)}</td>
+                    <td className="p-2 text-right">
+                      {row.poEtaDate ?? "—"}
+                      {row.stale ? <span className="block text-xs text-[#b42318]">stock stale</span> : null}
+                    </td>
+                    <td className="p-2 text-right">{row.qtyOnHand}</td>
+                    <td className="p-2">
+                      <TagBadges tags={row.signals.tags} />
+                    </td>
+                    <td className="p-2 text-right">
+                      {row.signals.unitsSold7d}
+                      <span className="block text-xs text-[#8b8d8f]">{row.signals.salesRatio7d.toFixed(2)}/day</span>
+                    </td>
+                    <td className="p-2 text-right">{formatCents(row.signals.pnlCents7d)}</td>
+                    <td className="p-2 text-right">{formatCents(row.signals.pnlCentsAllTime)}</td>
+                    <td className="p-2">
+                      <AdminReviewQueueActions
+                        gsId={row.gsId}
+                        title={title}
+                        state={row.state}
+                        dropshipEligible={row.dropshipEligible}
+                        suggestedPriceCents={row.approvedSellingPriceCents ?? row.mapCents ?? row.msrpCents}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="mt-6 border border-[#deded7] bg-[#fafaf8] p-4 text-xs text-[#5f5f59]">
+        <p className="font-semibold text-[#111111]">How the tags and figures are computed</p>
+        <ul className="mt-2 space-y-1">
+          <li>
+            <strong>New</strong> — moved to its current state within the last 14 days.
+          </li>
+          <li>
+            <strong>Hot</strong> — 3 or more units sold in the trailing 7 days.
+          </li>
+          <li>
+            <strong>Deal</strong> — approved price at least 10% below MSRP.
+          </li>
+          <li>
+            <strong>Holiday pick</strong> — priced $15–$200 with at least $5 margin over dealer cost; a
+            gift-price-band heuristic, not a seasonality model.
+          </li>
+          <li>
+            <strong>PnL</strong> — (revenue − dealer cost × units) on sold orders, using the record&apos;s
+            <em> current</em> dealer cost. Not an accounting figure if cost has changed since a past sale.
+          </li>
+          <li>
+            Pushing to Medusa creates a <strong>draft</strong> product (never published, never public) and
+            records its id. Re-pushing updates the same draft — it never creates a second one.
+          </li>
+        </ul>
+      </div>
+    </main>
+  );
 }

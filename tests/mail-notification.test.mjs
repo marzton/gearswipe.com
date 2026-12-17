@@ -196,6 +196,56 @@ test("contact with an accepting provider reports notification accepted and the r
   });
 });
 
+test("contact with a 2xx provider response missing the message id reports notification failed", async (t) => {
+  await withWorker(t, async (worker) => {
+    const saved = saveEnv();
+    process.env.RESEND_API_KEY = "re_test_dummy";
+    const resendRequests = stubExternalFetch(
+      async () => Response.json({}, { status: 200 }),
+    );
+    try {
+      const response = await fetchPath(worker, "/api/contact", {
+        method: "POST",
+        body: contactFormData(),
+      });
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      assertSavedCopy(payload);
+      assert.equal(payload.notification, "failed");
+      assert.doesNotMatch(payload.message, /notification sent/);
+      assert.equal(resendRequests.length, 1, "the send was actually attempted");
+    } finally {
+      restoreExternalFetch();
+      restoreEnv(saved);
+    }
+  });
+});
+
+test("contact with a network-level provider failure reports notification failed", async (t) => {
+  await withWorker(t, async (worker) => {
+    const saved = saveEnv();
+    process.env.RESEND_API_KEY = "re_test_dummy";
+    const resendRequests = stubExternalFetch(async () => {
+      throw new Error("fetch failed");
+    });
+    try {
+      const response = await fetchPath(worker, "/api/contact", {
+        method: "POST",
+        body: contactFormData(),
+      });
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      assertSavedCopy(payload);
+      assert.equal(payload.notification, "failed");
+      assert.doesNotMatch(payload.message, /notification sent/);
+      assert.equal(resendRequests.length, 1, "the send was actually attempted");
+    } finally {
+      restoreExternalFetch();
+      restoreEnv(saved);
+    }
+  });
+});
+
 function subscribeFormData() {
   const formData = new FormData();
   formData.set("workspace", "Gearswipe");
