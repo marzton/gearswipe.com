@@ -81,7 +81,8 @@ test("refreshes stock only, with the new check time, for listed items in the fil
     // A stale export fails closed: the approved price must still match.
     assert.equal(
       wherePart,
-      `gs_id = '${updates[i].record.gs_id}' AND source_provider = 'petra' AND state = 'listed' ` +
+      `gs_id = '${updates[i].record.gs_id}' AND source_provider = 'petra' ` +
+        `AND source_id = '${updates[i].record.source_id}' AND state = 'listed' ` +
         `AND approved_selling_price_cents = ${updates[i].record.approved_selling_price_cents} ` +
         `AND source_payload_hash = '${updates[i].record.source_payload_hash}' ` +
         `AND (availability_checked_at IS NULL OR availability_checked_at < ${NOW});`,

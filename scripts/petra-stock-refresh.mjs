@@ -236,7 +236,8 @@ export function planStockRefresh(feedRows, listed, now, retrievedAt = now) {
       `availability_checked_at = ${now}, retrieved_at = ${retrievedAt}, ` +
       `source_evidence_ref = ${sqlString(u.row.sourceEvidenceRef)}, source_payload_hash = ${sqlString(u.row.sourcePayloadHash)}, ` +
       `normalization_version = ${sqlString(PETRA_NORMALIZATION_VERSION)}, source_missing_since = NULL ` +
-      `WHERE gs_id = ${sqlString(u.record.gs_id)} AND source_provider = 'petra' AND state = 'listed' ` +
+      `WHERE gs_id = ${sqlString(u.record.gs_id)} AND source_provider = 'petra' ` +
+      `AND source_id = ${sqlString(u.record.source_id)} AND state = 'listed' ` +
       `AND approved_selling_price_cents = ${Number(u.record.approved_selling_price_cents)} ` +
       `AND source_payload_hash = ${sqlString(u.record.source_payload_hash)} ` +
       // Never let an older file replace a newer stock check.
