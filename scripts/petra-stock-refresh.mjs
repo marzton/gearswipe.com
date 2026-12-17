@@ -27,7 +27,8 @@
  *
  * <listed.json> holds the rows of:
  *   SELECT gs_id, source_provider, source_id, qty_on_hand, po_eta_date,
- *          dealer_cost_cents, map_cents, approved_selling_price_cents
+ *          dealer_cost_cents, map_cents, approved_selling_price_cents,
+ *          availability_checked_at
  *     FROM inventory_records WHERE state = 'listed'
  * as a plain array, or as a D1 response shaped [{ results: [...] }].
  *
@@ -57,7 +58,15 @@ export function loadListed(raw) {
       : raw;
   if (!Array.isArray(rows))
     throw new Error("expected an array of listed records");
-  return rows.filter((r) => (r.source_provider ?? "petra") === "petra");
+  // A row without its provider could belong to anyone; refuse the export
+  // rather than guess it is Petra's.
+  const unnamed = rows.filter((r) => !r.source_provider);
+  if (unnamed.length > 0) {
+    throw new Error(
+      `${unnamed.length} listed row(s) have no source_provider; re-export with that column`,
+    );
+  }
+  return rows.filter((r) => r.source_provider === "petra");
 }
 
 /** Minutes America/New_York is behind UTC at the instant `utcMs`. */
@@ -95,8 +104,8 @@ function newYorkOffsetMinutes(utcMs) {
  */
 export function generatedStampToEpochMs(stamp) {
   const m =
-    /(\d{1,2})-(\d{1,2})-(\d{4})\s+at\s+(\d{1,2}):(\d{2}):(\d{2})\s*(am|pm)/i.exec(
-      stamp ?? "",
+    /^Generated\s+(\d{1,2})-(\d{1,2})-(\d{4})\s+at\s+(\d{1,2}):(\d{2}):(\d{2})\s*(am|pm)$/i.exec(
+      (stamp ?? "").trim(),
     );
   if (!m) return null;
   const [month, day, year, hour12, minute, second] = m.slice(1, 7).map(Number);
@@ -155,6 +164,16 @@ export function planStockRefresh(feedRows, listed, now, retrievedAt = now) {
       held.push({ record, reason: "not in this Petra file" });
       continue;
     }
+    if (
+      record.availability_checked_at != null &&
+      Number(record.availability_checked_at) >= now
+    ) {
+      held.push({
+        record,
+        reason: "a stock check as new as this file is already stored",
+      });
+      continue;
+    }
     const price = record.approved_selling_price_cents;
     if (row.dealerCostCents === null) {
       // Same fail-closed rule as the importer: no readable cost, no refresh.
@@ -208,8 +227,10 @@ export function planStockRefresh(feedRows, listed, now, retrievedAt = now) {
       `availability_checked_at = ${now}, retrieved_at = ${retrievedAt}, ` +
       `source_evidence_ref = ${sqlString(u.row.sourceEvidenceRef)}, source_payload_hash = ${sqlString(u.row.sourcePayloadHash)}, ` +
       `normalization_version = ${sqlString(PETRA_NORMALIZATION_VERSION)}, source_missing_since = NULL ` +
-      `WHERE gs_id = ${sqlString(u.record.gs_id)} AND state = 'listed' ` +
-      `AND approved_selling_price_cents = ${Number(u.record.approved_selling_price_cents)};`,
+      `WHERE gs_id = ${sqlString(u.record.gs_id)} AND source_provider = 'petra' AND state = 'listed' ` +
+      `AND approved_selling_price_cents = ${Number(u.record.approved_selling_price_cents)} ` +
+      // Never let an older file replace a newer stock check.
+      `AND (availability_checked_at IS NULL OR availability_checked_at < ${now});`,
   );
   return { updates, held, sql };
 }

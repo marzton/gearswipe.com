@@ -80,7 +80,9 @@ test("refreshes stock only, with the new check time, for listed items in the fil
     // A stale export fails closed: the approved price must still match.
     assert.equal(
       wherePart,
-      `gs_id = '${updates[i].record.gs_id}' AND state = 'listed' AND approved_selling_price_cents = ${updates[i].record.approved_selling_price_cents};`,
+      `gs_id = '${updates[i].record.gs_id}' AND source_provider = 'petra' AND state = 'listed' ` +
+        `AND approved_selling_price_cents = ${updates[i].record.approved_selling_price_cents} ` +
+        `AND (availability_checked_at IS NULL OR availability_checked_at < ${NOW});`,
     );
   });
   assert.equal(updates[0].qty, feedRow(SKUS[0]).qtyOnHand);
@@ -137,6 +139,20 @@ test("reads listed rows from a D1 response or a plain array, and rejects a bad c
   assert.deepEqual(loadListed([{ results: rows }]), rows);
   assert.deepEqual(loadListed(rows), rows);
   assert.throws(() => planStockRefresh(FEED.rows, rows, Number.NaN));
+  // A row with no provider refuses the whole export; other providers are skipped.
+  const { source_provider: _omit, ...unnamed } = rows[0];
+  assert.throws(() => loadListed([unnamed]), /source_provider/);
+  assert.deepEqual(
+    loadListed([...rows, { ...rows[0], source_provider: "dh" }]),
+    rows,
+  );
+});
+
+test("holds an item whose stored stock check is as new as the file", () => {
+  const record = listedFor("PIOTSA2000LB", { availability_checked_at: NOW });
+  const { updates, held } = planStockRefresh(FEED.rows, [record], NOW);
+  assert.equal(updates.length, 0);
+  assert.match(held[0].reason, /already stored/);
 });
 
 test("the new check time comes from Petra's Generated stamp, read as New York time", async () => {
@@ -172,6 +188,8 @@ test("rejects a Generated stamp that names no real time", async () => {
     "Generated 12-40-2026 at 10:20:01am",
     "Generated 12-10-2026 at 19:20:01pm",
     "Generated 12-10-2026 at 10:75:01am",
+    "Generated 12-10-2026 at 10:20:01am extra",
+    "Shipped 12-10-2026 at 10:20:01am",
   ]) {
     assert.equal(generatedStampToEpochMs(bad), null, bad);
   }
