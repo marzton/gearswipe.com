@@ -14,9 +14,10 @@ import type { StoreProduct } from "./store-catalog.ts";
  * Every product here is a listed inventory record that passes the exact
  * /shop gates (LISTED_INVENTORY_SQL is reused, never copied). Spec values
  * are read from the supplier's own product description (the feed's
- * `source_description`, with GearSwipe's edited `gs_description` as a
- * fallback). Nothing is typed in by hand: if the supplier text does not
- * state a spec, the cell is `null` and the page shows it as "not listed"
+ * `source_description`) only, never from GearSwipe's edited
+ * `gs_description`, so every value keeps supplier provenance. Nothing is
+ * typed in by hand: if the supplier text does not state a spec, the cell
+ * is `null` and the page shows it as a dash
  * rather than guessing. This keeps provenance with the supplier record
  * (AGENTS.md: external data is evidence, AI interpretation stays separate)
  * and means a newly listed product shows up with no code change.
@@ -183,9 +184,9 @@ export function readModel(text: string): string | null {
   return match ? match[1] : null;
 }
 
-/** The supplier text first, then GearSwipe's edited description, so either can state a spec. */
-export function specText(row: Pick<ListedInventoryRow, "gs_description"> & { source_description?: string | null }): string {
-  return [row.source_description ?? "", row.gs_description ?? ""].filter(Boolean).join(" \n ");
+/** Supplier text only: GearSwipe's edited description is copy, not supplier evidence. */
+export function specText(row: { source_description?: string | null }): string {
+  return row.source_description ?? "";
 }
 
 export type CompareInventoryRow = ListedInventoryRow & { source_description?: string | null };
@@ -208,7 +209,7 @@ export function buildCompareGroups(
         const text = specText(row);
         return {
           product: listedRowToStoreProduct(row, options),
-          model: readModel(row.source_description ?? "") ?? readModel(row.gs_description ?? ""),
+          model: readModel(row.source_description ?? ""),
           cells: def.rows.map((rowDef) => ({ label: rowDef.label, value: rowDef.read(text) })),
         };
       })

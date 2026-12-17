@@ -134,3 +134,14 @@ test("a database failure shows no comparisons instead of breaking the page", asy
     console.error = original;
   }
 });
+
+test("specs and model come only from supplier text, never GearSwipe's edited copy", () => {
+  const rows = [
+    row("inv_a", "Car stereos", 50000, "Stereo A", "", 'GearSwipe copy: DMH-X1000 with a 7-inch screen, CarPlay and Wi-Fi.'),
+    row("inv_b", "Car stereos", 60000, "Stereo B", "Pioneer DMH-W3050NEX 6.8-In. 2-DIN Digital Car Stereo, CarPlay/Android Auto"),
+  ];
+  const [stereos] = buildCompareGroups(rows);
+  const a = stereos.products.find((p) => p.product.id === "inv_a");
+  assert.equal(a.model, null);
+  assert.ok(a.cells.every((c) => c.value === null));
+});
