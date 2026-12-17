@@ -1,6 +1,7 @@
 import type { InventoryStore } from "./store.ts";
 import {
   FRESHNESS_WINDOW_MS,
+  type DiffProposal,
   type DropshipEligibility,
   type InventoryRecord,
   type InventoryState,
@@ -17,16 +18,25 @@ import {
  *   explicit operator-supplied value — never computed from source fields.
  * - Push eligibility (plan §7) fails closed: not approved, dropship not
  *   confirmed, no approved price, or an approved price below MAP each block
- *   independently. Phase 0 has no Medusa client; the gate lives in the model
- *   so markPushedDraft (and any later push) cannot bypass it.
+ *   independently — MAP meaning the stored MAP *and* any higher MAP parked
+ *   in a pending diff proposal, since a feed that already raised MAP must
+ *   not slip a below-MAP listing through while the proposal waits for the
+ *   operator. Phase 0 has no Medusa client; the gate lives in the model
+ *   so markPushedDraft (and the pushed_draft → listed transition) cannot
+ *   bypass it.
  */
 
 const TRANSITIONS: Record<InventoryState, InventoryState[]> = {
   imported: ["needs_review", "rejected"],
   needs_review: ["approved", "rejected"],
-  approved: ["pushed_draft", "rejected"],
+  // The store dashboard may list an approved item directly once it passes
+  // every sale gate (lib/admin-store-dashboard.ts listInventoryRecord).
+  approved: ["pushed_draft", "listed", "rejected"],
   pushed_draft: ["listed", "rejected"],
-  listed: [],
+  // Unlisting is a pause, not a rejection: the record goes back to
+  // pushed_draft (off /shop) and can be listed again once it passes the
+  // gates. Orders already taken are untouched (lib/admin-store-dashboard.ts).
+  listed: ["pushed_draft"],
   rejected: ["needs_review"], // explicit un-reject only; imports never do this
 };
 
@@ -48,7 +58,11 @@ async function loadRecord(store: InventoryStore, gsId: string): Promise<Inventor
   return record;
 }
 
-/** Generic guarded transition for the simple edges (imported → needs_review, pushed_draft → listed, un-reject). */
+/**
+ * Generic guarded transition for the simple edges (imported → needs_review,
+ * pushed_draft → listed, un-reject). listed → pushed_draft (unlist) goes
+ * through unlistInventoryRecord in lib/admin-store-dashboard.ts.
+ */
 export async function transitionRecord(
   store: InventoryStore,
   gsId: string,
@@ -63,6 +77,16 @@ export async function transitionRecord(
     throw new Error(`Illegal lifecycle transition: ${record.state} → ${to} for record ${gsId}.`);
   }
   assertEvidenceRef(record, to);
+  if (to === "listed") {
+    // Listing is the moment a price becomes public, so it re-checks the
+    // full §7 gate — including a MAP raise parked in a pending proposal
+    // since the push. A record that was pushable when pushed is not
+    // automatically listable forever.
+    const gate = evaluatePushEligibility(record, await store.listProposals(gsId));
+    if (!gate.eligible) {
+      throw new Error(`Listing blocked for record ${gsId}: ${gate.blockers.join(", ")}`);
+    }
+  }
   const patch: Partial<InventoryRecord> = { state: to, stateChangedAt: now };
   if (record.state === "rejected" && to === "needs_review") patch.rejectionReason = null;
   await store.updateRecord(gsId, patch);
@@ -149,12 +173,25 @@ export interface PushEligibility {
 }
 
 /**
- * The plan §7 push gate, evaluated against the record alone. A record with
- * no approved selling price cannot be pushed; an approved price below MAP
- * blocks the push. Prices are read from approved_selling_price_cents and no
- * other field.
+ * The plan §7 push gate, evaluated against the record and its diff
+ * proposals. A record with no approved selling price cannot be pushed; an
+ * approved price below MAP blocks the push. Prices are read from
+ * approved_selling_price_cents and no other field.
+ *
+ * MAP is checked twice: against the stored map_cents, and against the
+ * highest MAP any *pending* proposal would set. A changed feed parks its
+ * MAP raise in a proposal and leaves the stored MAP untouched, so reading
+ * the stored value alone would pass a price the supplier has already
+ * raised MAP above. Resolved proposals (accepted/dismissed) do not block:
+ * accepted values land in the stored record, dismissed ones were
+ * adjudicated by the operator. Callers that can reach the store
+ * (markPushedDraft, the listed transition) must pass the record's
+ * proposals; the parameter defaults to none only for pure record checks.
  */
-export function evaluatePushEligibility(record: InventoryRecord): PushEligibility {
+export function evaluatePushEligibility(
+  record: InventoryRecord,
+  proposals: readonly DiffProposal[] = [],
+): PushEligibility {
   const blockers: string[] = [];
   if (record.state !== "approved" && record.state !== "pushed_draft") {
     blockers.push(`state_not_approved:${record.state}`);
@@ -164,8 +201,23 @@ export function evaluatePushEligibility(record: InventoryRecord): PushEligibilit
   }
   if (record.approvedSellingPriceCents === null) {
     blockers.push("missing_approved_selling_price");
-  } else if (record.mapCents !== null && record.approvedSellingPriceCents < record.mapCents) {
-    blockers.push("approved_price_below_map");
+  } else {
+    if (record.mapCents !== null && record.approvedSellingPriceCents < record.mapCents) {
+      blockers.push("approved_price_below_map");
+    }
+    let pendingMapCents: number | null = null;
+    for (const proposal of proposals) {
+      if (proposal.gsId !== record.gsId || proposal.status !== "pending") continue;
+      for (const change of proposal.changes) {
+        if (change.field === "mapCents" && typeof change.to === "number") {
+          pendingMapCents =
+            pendingMapCents === null ? change.to : Math.max(pendingMapCents, change.to);
+        }
+      }
+    }
+    if (pendingMapCents !== null && record.approvedSellingPriceCents < pendingMapCents) {
+      blockers.push("approved_price_below_pending_map");
+    }
   }
   if (record.sourceEvidenceRef.trim() === "") blockers.push("missing_source_evidence_ref");
   return { eligible: blockers.length === 0, blockers };
@@ -182,7 +234,7 @@ export async function markPushedDraft(
   options: { medusaProductId: string; now: number },
 ): Promise<InventoryRecord> {
   const record = await loadRecord(store, gsId);
-  const gate = evaluatePushEligibility(record);
+  const gate = evaluatePushEligibility(record, await store.listProposals(gsId));
   if (!gate.eligible) {
     throw new Error(`Push blocked for record ${gsId}: ${gate.blockers.join(", ")}`);
   }

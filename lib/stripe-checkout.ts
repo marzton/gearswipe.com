@@ -25,15 +25,16 @@ import {
 /**
  * Stripe Checkout for the two instant-delivery digital products.
  *
- * TEST MODE ONLY: the secret key must be a Stripe test key. A live key is
- * rejected so this lane can never take a real charge before Robert's
- * go-live decision. Keys come from the runtime environment (Cloudflare
+ * Test mode by default: a live key is rejected unless STRIPE_LIVE_MODE is
+ * exactly "1" (Robert's go-live switch), so a key alone can never start
+ * real charges. Keys come from the runtime environment (Cloudflare
  * secrets / .env), never from source.
  *
  * Required environment variables:
- * - STRIPE_SECRET_KEY (test key, sk_test_... or rk_test_...)
+ * - STRIPE_SECRET_KEY (sk_test_... / rk_test_...; a live sk_live_... /
+ *   rk_live_... key is accepted only while STRIPE_LIVE_MODE is "1")
  * - STRIPE_WEBHOOK_SECRET (whsec_...)
- * - NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY (pk_test_..., reserved for the
+ * - NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY (pk_test_..., or pk_live_... in live mode; reserved for the
  *   storefront; the hosted Checkout redirect does not need it yet)
  */
 
@@ -73,21 +74,60 @@ export class StripeCheckoutError extends Error {
 }
 
 const TEST_KEY_PATTERN = /^(sk|rk)_test_/;
+const LIVE_KEY_PATTERN = /^(sk|rk)_live_/;
 
-export function assertTestModeSecretKey(secretKey: string): void {
-  if (!TEST_KEY_PATTERN.test(secretKey)) {
-    throw new StripeCheckoutError(
-      "live_key_rejected",
-      "Stripe secret key is not a test key. This checkout lane is test-mode only.",
-    );
-  }
+/**
+ * Live payments are a deliberate, separate switch: STRIPE_LIVE_MODE must be
+ * exactly "1" before a live key is accepted. Without it, only test keys work,
+ * so adding a live key alone can never start taking real money.
+ */
+export function isStripeLiveModeEnabled(): boolean {
+  const runtimeEnv = (
+    globalThis as typeof globalThis & { __GEARSWIPE_ENV__?: Record<string, unknown> }
+  ).__GEARSWIPE_ENV__;
+  const value = runtimeEnv?.STRIPE_LIVE_MODE ?? process.env.STRIPE_LIVE_MODE;
+  return typeof value === "string" && value.trim() === "1";
+}
+
+/**
+ * Stripe Tax at checkout: on only when STRIPE_TAX_ENABLED is exactly "1".
+ * Turn it on after the Stripe account's tax settings (head office address)
+ * and at least one tax registration are in place, or Checkout refuses it.
+ */
+export function isStripeTaxEnabled(): boolean {
+  const runtimeEnv = (
+    globalThis as typeof globalThis & { __GEARSWIPE_ENV__?: Record<string, unknown> }
+  ).__GEARSWIPE_ENV__;
+  const value = runtimeEnv?.STRIPE_TAX_ENABLED ?? process.env.STRIPE_TAX_ENABLED;
+  return typeof value === "string" && value.trim() === "1";
+}
+
+/** True for a live secret or restricted key (sk_live_ / rk_live_). */
+export function isLiveSecretKey(secretKey: string | null | undefined): boolean {
+  return typeof secretKey === "string" && LIVE_KEY_PATTERN.test(secretKey.trim());
+}
+
+export function assertTestModeSecretKey(
+  secretKey: string,
+  options: { allowLive?: boolean } = {},
+): void {
+  if (TEST_KEY_PATTERN.test(secretKey)) return;
+  if (options.allowLive === true && LIVE_KEY_PATTERN.test(secretKey)) return;
+  throw new StripeCheckoutError(
+    "live_key_rejected",
+    options.allowLive
+      ? "Stripe secret key is not a recognized test or live key."
+      : "Stripe secret key is not a test key, and live mode is off (STRIPE_LIVE_MODE).",
+  );
 }
 
 /** The minimal Stripe surface this module uses; the real SDK satisfies it. */
 export type StripeClientLike = {
   checkout: {
     sessions: {
-      create(params: Stripe.Checkout.SessionCreateParams): Promise<{ id: string; url: string | null }>;
+      create(
+        params: Stripe.Checkout.SessionCreateParams,
+      ): Promise<{ id: string; url: string | null; livemode?: boolean }>;
       expire?(sessionId: string): Promise<unknown>;
     };
   };
@@ -104,7 +144,7 @@ export function createStripeClient(env: StripeEnv = getStripeEnv()): StripeClien
       "STRIPE_SECRET_KEY is not configured.",
     );
   }
-  assertTestModeSecretKey(secretKey);
+  assertTestModeSecretKey(secretKey, { allowLive: isStripeLiveModeEnabled() });
   // Both API routes run on the Cloudflare Edge runtime, which has Fetch
   // and Web Crypto but no Node HTTP stack or Node crypto. Stripe's
   // Cloudflare guidance: the Fetch HTTP client for API calls and the
@@ -149,6 +189,8 @@ export function buildCheckoutSessionParams(input: {
   const { product, orderId, origin } = input;
   return {
     mode: "payment",
+    // No coupon or promotion code box: the price is the catalog price.
+    allow_promotion_codes: false,
     ...(input.sessionExpiresAt ? { expires_at: input.sessionExpiresAt } : {}),
     line_items: [
       {
@@ -390,6 +432,26 @@ export async function expireOrderForUnpaidSession(
  * the Edge runtime has no Node crypto, so verification goes through
  * Stripe's SubtleCrypto (Web Crypto) provider via constructEventAsync.
  */
+/**
+ * Verify a webhook signature with only the endpoint's signing secret.
+ * No API key is needed, so the webhook keeps answering Stripe (and Stripe
+ * keeps the endpoint enabled) even while live mode is switched off and the
+ * secret key would be refused for API calls.
+ */
+export async function verifyStripeWebhookSignature(
+  payload: string,
+  signature: string,
+  webhookSecret: string,
+): Promise<Stripe.Event> {
+  return Stripe.webhooks.constructEventAsync(
+    payload,
+    signature,
+    webhookSecret,
+    undefined,
+    Stripe.createSubtleCryptoProvider(),
+  );
+}
+
 export async function verifyWebhookEvent(
   stripe: StripeClientLike,
   payload: string,

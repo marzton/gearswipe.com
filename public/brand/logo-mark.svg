@@ -1,0 +1,5 @@
+<svg width="40" height="40" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="GearSwipe">
+  <rect width="40" height="40" fill="#111111"/>
+  <path d="M8 10 L22 20 L8 30" stroke="#F2F0EA" stroke-width="4.5" stroke-linecap="square" fill="none"/>
+  <path d="M18 10 L32 20 L18 30" stroke="#FF5A1F" stroke-width="4.5" stroke-linecap="square" fill="none"/>
+</svg>

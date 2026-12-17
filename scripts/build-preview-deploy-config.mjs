@@ -1,50 +1,9 @@
 /**
- * Generate the PREVIEW deploy config from the production build output.
- *
- * Why this exists: the deployable unit for this app is the vinext build
- * output in dist/server (its generated wrangler.json, no_bundle). A plain
- * `wrangler deploy -c wrangler.preview.toml` cannot work — wrangler would
- * try to bundle worker/index.ts itself and fail on vinext's virtual
- * modules (virtual:vinext-rsc-entry etc.). So the preview deploy takes
- * the built config and rewrites only the environment-specific fields:
- *
- *   - name            -> gearswipe-preview (separate Worker)
- *   - d1_databases    -> the gearswipe-preview database ONLY, read from
- *                        wrangler.preview.toml so there is one source of
- *                        truth for the preview database id
- *   - workflows       -> removed (the named workflows belong to the
- *                        production Worker's resources)
- *   - services        -> removed (preview is payment-test scoped; the
- *                        newsletter route degrades without GS_API)
- *
- * Everything else — including compatibility_date and
- * compatibility_flags — is carried through from the built config
- * unchanged, and buildPreviewDeployConfig asserts that before anything
- * is written. Preservation alone is not enough, though: the built config
- * must actually carry the compatibility settings the app's SSR runtime
- * needs — a pinned compatibility_date and the flags `nodejs_compat` and
- * `enable_nodejs_process_v2` (see wrangler.toml for why the process flag
- * is load-bearing). A built config missing any of them is refused, with
- * the missing item named, instead of being faithfully copied.
- *
- * Output: dist/server/wrangler.preview.json (a build artifact; dist/ is
- * gitignored). Deploy with:
- *   npx wrangler deploy --config dist/server/wrangler.preview.json
- *
- * Safety: this script refuses to write the config unless the database
- * that will actually be deployed against is the canonical preview
- * database. All binding checks are STRUCTURAL: configs are parsed and
- * the actual `d1_databases` entry with binding "DB" is validated — a
- * matching id sitting in a comment, another binding, or an unrelated
- * field does not satisfy any check. Concretely: wrangler.preview.toml's
- * DB binding must be the canonical preview database (never the
- * production database); the built config's DB binding must be the
- * production database this generator exists to rewrite; AND the UUID
- * Cloudflare actually holds for the database named "gearswipe-preview"
- * (resolved via `wrangler d1 list --json`) must equal the canonical id.
- * A mismatch — or a lookup that cannot be resolved at all — refuses.
- * The config file alone does not prove which database a deploy would
- * bind.
+ * Derive the isolated payment-test Worker from the vinext build artifact.
+ * Only runtime packaging metadata is copied. Routes, environment variables,
+ * schedules, and production resources never carry over from the built Worker.
+ * The preview D1 binding is reconstructed after checking its canonical UUID
+ * against Cloudflare; it does not depend on the build having a D1 binding.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -305,17 +264,21 @@ export function buildPreviewDeployConfig({ built, dbName, dbId, activeDbId }) {
       `REFUSING: the active D1 database (${activeDbId}) does not match the database_id in wrangler.preview.toml (${dbId}).`,
     );
   }
-  // The derivation rewrites the built config's DB binding; validate the
-  // parsed binding it actually carries before trusting anything else in
-  // it.
-  validateBuiltDbBinding(built);
+  // The Sites build can have no D1 binding. If it does carry the app's DB,
+  // it must be the expected source binding, and is never copied.
+  if (findDbBinding(built?.d1_databases)) validateBuiltDbBinding(built);
+  if (typeof built?.main !== "string" || !built.main) {
+    throw new Error("REFUSING: missing built Worker entry point.");
+  }
 
   const preview = {
-    ...built,
     name: "gearswipe-preview",
-    topLevelName: "gearswipe-preview",
-    configPath: "wrangler.preview.json",
-    userConfigPath: "wrangler.preview.json",
+    main: built.main,
+    compatibility_date: built.compatibility_date,
+    compatibility_flags: built.compatibility_flags,
+    no_bundle: built.no_bundle ?? true,
+    workers_dev: true,
+    preview_urls: false,
     d1_databases: [
       {
         binding: "DB",
@@ -324,9 +287,22 @@ export function buildPreviewDeployConfig({ built, dbName, dbId, activeDbId }) {
         migrations_dir: "../../migrations",
       },
     ],
-    workflows: [],
-    services: [],
   };
+  if (built.rules?.length) {
+    preview.rules = built.rules.map(({ type, globs, fallthrough }) => ({
+      type, globs, ...(fallthrough === undefined ? {} : { fallthrough }),
+    }));
+  }
+  if (built.assets?.directory) {
+    const { directory, binding, run_worker_first, html_handling, not_found_handling } = built.assets;
+    preview.assets = {
+      directory,
+      ...(binding === undefined ? {} : { binding }),
+      ...(run_worker_first === undefined ? {} : { run_worker_first }),
+      ...(html_handling === undefined ? {} : { html_handling }),
+      ...(not_found_handling === undefined ? {} : { not_found_handling }),
+    };
+  }
 
   // Compatibility is a precondition, not just preservation. The SSR
   // runtime needs a pinned compatibility_date and the full required flag
@@ -348,9 +324,6 @@ export function buildPreviewDeployConfig({ built, dbName, dbId, activeDbId }) {
       );
     }
   }
-  // With the required set present, assert the spread carried the built
-  // config's settings through exactly, so a future edit to this
-  // generator cannot silently drop or alter them.
   if (preview.compatibility_date !== built.compatibility_date) {
     throw new Error(
       `REFUSING: preview compatibility_date "${preview.compatibility_date}" differs from the built config's "${built.compatibility_date}".`,

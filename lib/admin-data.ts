@@ -118,9 +118,9 @@ export const mailRouteMatrix = [
   },
   {
     purpose: "Gearswipe checkout support",
-    address: "orders@gearswipe.com",
+    address: "support@gearswipe.com",
     route: "Gearswipe / support",
-    targets: "orders@gearswipe.com, ops@gearswipe.com",
+    targets: "support@gearswipe.com, ops@gearswipe.com",
     provider: "Cloudflare Email Routing → HostGator inboxes",
   },
   {

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { SiteHeader } from "../../components/SiteHeader";
+import { SiteFooter } from "../../components/SiteFooter";
 
 const tiers = [
   ["Join", "100 points", "Signup bonus for new members."],
@@ -8,16 +10,14 @@ const tiers = [
 
 export default function RewardsPage() {
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
-      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
-            Gearswipe
-          </Link>
-          <Link href="/signup" className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm text-white">
+    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+      <SiteHeader />
+      <div className="mx-auto flex w-full max-w-5xl flex-col px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex justify-end py-4">
+          <Link href="/signup" className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm text-[#F2F0EA]">
             Join rewards
           </Link>
-        </header>
+        </div>
 
         <section className="py-8">
           <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Rewards</p>
@@ -38,6 +38,7 @@ export default function RewardsPage() {
           ))}
         </section>
       </div>
+      <SiteFooter />
     </main>
   );
 }
