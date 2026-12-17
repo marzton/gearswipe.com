@@ -25,7 +25,7 @@ const localBindingConfig = (config: {
   worker: {
     ...config.worker,
     env: {
-      ...config.worker.env,
+      // Only add bindings explicitly configured for local development below; do not inherit production resources.
       ...(d1
         ? {
             [d1]: {
