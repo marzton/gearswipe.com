@@ -31,6 +31,7 @@ function listedFor(sku, overrides = {}) {
     gs_id: `inv_${sku}`,
     source_provider: "petra",
     source_payload_hash: `stored-hash-${sku}`,
+    source_missing_since: null,
     source_id: sku,
     qty_on_hand: row.qtyOnHand,
     po_eta_date: row.poEtaDate,
@@ -85,6 +86,7 @@ test("refreshes stock only, with the new check time, for listed items in the fil
         `AND source_id = '${updates[i].record.source_id}' AND state = 'listed' ` +
         `AND approved_selling_price_cents = ${updates[i].record.approved_selling_price_cents} ` +
         `AND source_payload_hash = '${updates[i].record.source_payload_hash}' ` +
+        `AND source_missing_since IS NULL ` +
         `AND (availability_checked_at IS NULL OR availability_checked_at < ${NOW});`,
     );
   });
@@ -103,14 +105,16 @@ test("holds an item whose new Petra cost reaches the approved price", () => {
   assert.match(held[0].reason, /cost/);
 });
 
-test("holds an item whose Petra cost is blank in the new file", () => {
+test("holds an item whose Petra cost is blank or zero in the new file", () => {
   const record = listedFor("PIOTSA2000LB");
-  const rows = FEED.rows.map((r) =>
-    r.sourceId === "PIOTSA2000LB" ? { ...r, dealerCostCents: null } : r,
-  );
-  const { updates, held } = planStockRefresh(rows, [record], NOW);
-  assert.equal(updates.length, 0);
-  assert.match(held[0].reason, /blank or unreadable/);
+  for (const cost of [null, 0, -100]) {
+    const rows = FEED.rows.map((r) =>
+      r.sourceId === "PIOTSA2000LB" ? { ...r, dealerCostCents: cost } : r,
+    );
+    const { updates, held } = planStockRefresh(rows, [record], NOW);
+    assert.equal(updates.length, 0, String(cost));
+    assert.match(held[0].reason, /blank, zero or unreadable/);
+  }
 });
 
 test("holds an item whose new MAP is above the approved price", () => {
@@ -147,6 +151,8 @@ test("reads listed rows from a D1 response or a plain array, and rejects a bad c
   assert.throws(() => loadListed([unnamed]), /source_provider/);
   const { source_payload_hash: _hash, ...unhashed } = rows[0];
   assert.throws(() => loadListed([unhashed]), /source_payload_hash/);
+  const { source_missing_since: _missing, ...unmarked } = rows[0];
+  assert.throws(() => loadListed([unmarked]), /source_missing_since/);
   assert.deepEqual(
     loadListed([...rows, { ...rows[0], source_provider: "dh" }]),
     rows,

@@ -28,7 +28,7 @@
  * <listed.json> holds the rows of:
  *   SELECT gs_id, source_provider, source_id, qty_on_hand, po_eta_date,
  *          dealer_cost_cents, map_cents, approved_selling_price_cents,
- *          availability_checked_at, source_payload_hash
+ *          availability_checked_at, source_payload_hash, source_missing_since
  *     FROM inventory_records WHERE state = 'listed'
  * as a plain array, or as a D1 response shaped [{ results: [...] }].
  *
@@ -70,6 +70,12 @@ export function loadListed(raw) {
   // The stored evidence hash is the snapshot guard: if another import lands
   // between the export and the SQL, the UPDATE matches nothing.
   const unhashed = petra.filter((r) => !r.source_payload_hash);
+  const unmarked = petra.filter((r) => !("source_missing_since" in r));
+  if (unmarked.length > 0) {
+    throw new Error(
+      `${unmarked.length} listed row(s) have no source_missing_since column; re-export with that column`,
+    );
+  }
   if (unhashed.length > 0) {
     throw new Error(
       `${unhashed.length} listed row(s) have no source_payload_hash; re-export with that column`,
@@ -184,11 +190,15 @@ export function planStockRefresh(feedRows, listed, now, retrievedAt = now) {
       continue;
     }
     const price = record.approved_selling_price_cents;
-    if (row.dealerCostCents === null) {
-      // Same fail-closed rule as the importer: no readable cost, no refresh.
+    if (
+      row.dealerCostCents === null ||
+      !Number.isFinite(row.dealerCostCents) ||
+      row.dealerCostCents <= 0
+    ) {
+      // Same fail-closed rule as the importer: no usable cost, no refresh.
       held.push({
         record,
-        reason: "Petra cost is blank or unreadable in this file",
+        reason: "Petra cost is blank, zero or unreadable in this file",
       });
       continue;
     }
@@ -240,6 +250,9 @@ export function planStockRefresh(feedRows, listed, now, retrievedAt = now) {
       `AND source_id = ${sqlString(u.record.source_id)} AND state = 'listed' ` +
       `AND approved_selling_price_cents = ${Number(u.record.approved_selling_price_cents)} ` +
       `AND source_payload_hash = ${sqlString(u.record.source_payload_hash)} ` +
+      // A newer import that found the item missing changes this marker, so
+      // the older refresh then matches nothing.
+      `AND source_missing_since IS ${u.record.source_missing_since == null ? "NULL" : Number(u.record.source_missing_since)} ` +
       // Never let an older file replace a newer stock check.
       `AND (availability_checked_at IS NULL OR availability_checked_at < ${now});`,
   );
