@@ -25,6 +25,7 @@ import { Sections } from "./ui/sections";
  */
 
 const NAV_ITEMS = [
+  { title: "Shop", url: "/shop" },
   { title: "Compare", url: "/#compare" },
   { title: "Field Tests", url: "/#field-tests" },
 ] as const;
@@ -123,15 +124,6 @@ function MobileMenu() {
                     className="text-base transition-colors hover:text-muted-foreground"
                   >
                     Sign up
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/admin"
-                    onClick={close}
-                    className="text-base transition-colors hover:text-muted-foreground"
-                  >
-                    Admin
                   </Link>
                 </li>
               </ul>
