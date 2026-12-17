@@ -28,7 +28,7 @@
  * <listed.json> holds the rows of:
  *   SELECT gs_id, source_provider, source_id, qty_on_hand, po_eta_date,
  *          dealer_cost_cents, map_cents, approved_selling_price_cents,
- *          availability_checked_at
+ *          availability_checked_at, source_payload_hash
  *     FROM inventory_records WHERE state = 'listed'
  * as a plain array, or as a D1 response shaped [{ results: [...] }].
  *
@@ -66,7 +66,16 @@ export function loadListed(raw) {
       `${unnamed.length} listed row(s) have no source_provider; re-export with that column`,
     );
   }
-  return rows.filter((r) => r.source_provider === "petra");
+  const petra = rows.filter((r) => r.source_provider === "petra");
+  // The stored evidence hash is the snapshot guard: if another import lands
+  // between the export and the SQL, the UPDATE matches nothing.
+  const unhashed = petra.filter((r) => !r.source_payload_hash);
+  if (unhashed.length > 0) {
+    throw new Error(
+      `${unhashed.length} listed row(s) have no source_payload_hash; re-export with that column`,
+    );
+  }
+  return petra;
 }
 
 /** Minutes America/New_York is behind UTC at the instant `utcMs`. */
@@ -229,6 +238,7 @@ export function planStockRefresh(feedRows, listed, now, retrievedAt = now) {
       `normalization_version = ${sqlString(PETRA_NORMALIZATION_VERSION)}, source_missing_since = NULL ` +
       `WHERE gs_id = ${sqlString(u.record.gs_id)} AND source_provider = 'petra' AND state = 'listed' ` +
       `AND approved_selling_price_cents = ${Number(u.record.approved_selling_price_cents)} ` +
+      `AND source_payload_hash = ${sqlString(u.record.source_payload_hash)} ` +
       // Never let an older file replace a newer stock check.
       `AND (availability_checked_at IS NULL OR availability_checked_at < ${now});`,
   );

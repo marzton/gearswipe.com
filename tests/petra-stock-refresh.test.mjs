@@ -30,6 +30,7 @@ function listedFor(sku, overrides = {}) {
   return {
     gs_id: `inv_${sku}`,
     source_provider: "petra",
+    source_payload_hash: `stored-hash-${sku}`,
     source_id: sku,
     qty_on_hand: row.qtyOnHand,
     po_eta_date: row.poEtaDate,
@@ -82,6 +83,7 @@ test("refreshes stock only, with the new check time, for listed items in the fil
       wherePart,
       `gs_id = '${updates[i].record.gs_id}' AND source_provider = 'petra' AND state = 'listed' ` +
         `AND approved_selling_price_cents = ${updates[i].record.approved_selling_price_cents} ` +
+        `AND source_payload_hash = '${updates[i].record.source_payload_hash}' ` +
         `AND (availability_checked_at IS NULL OR availability_checked_at < ${NOW});`,
     );
   });
@@ -142,6 +144,8 @@ test("reads listed rows from a D1 response or a plain array, and rejects a bad c
   // A row with no provider refuses the whole export; other providers are skipped.
   const { source_provider: _omit, ...unnamed } = rows[0];
   assert.throws(() => loadListed([unnamed]), /source_provider/);
+  const { source_payload_hash: _hash, ...unhashed } = rows[0];
+  assert.throws(() => loadListed([unhashed]), /source_payload_hash/);
   assert.deepEqual(
     loadListed([...rows, { ...rows[0], source_provider: "dh" }]),
     rows,
