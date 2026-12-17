@@ -1,4 +1,4 @@
-export type StoreProductAction = "buy" | "quote" | "external";
+export type StoreProductAction = "buy" | "quote" | "external" | "dropship";
 
 export type StoreProductSpec = {
   label: string;
@@ -77,6 +77,19 @@ export const storeProducts: StoreProduct[] = [
     actionType: "buy",
     badge: "Protected",
   },
+] as const;
+
+
+/**
+ * Unlisted at Robert's direction (Dec 15, 2026): these items have no stock
+ * source behind them — a checkout only produced an order-request email —
+ * so they are kept here as data but are not public. findStoreProduct,
+ * catalog search, the cart, the checkout-request flow, and /shop/[slug]
+ * all read `storeProducts`, so an unlisted product cannot be found,
+ * searched, carted, or ordered. Move an entry back into `storeProducts`
+ * only once it has a verified stock source.
+ */
+export const unlistedStoreProducts: StoreProduct[] = [
   {
     id: "yubikey-5-nfc",
     name: "YubiKey 5 NFC",
@@ -113,7 +126,7 @@ export const storeProducts: StoreProduct[] = [
     actionType: "buy",
     badge: "Featured",
   },
-] as const;
+];
 
 /**
  * Christmas Eve launch candidates — Petra-sourced physical goods.

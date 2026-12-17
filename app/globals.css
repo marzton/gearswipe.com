@@ -1,15 +1,18 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0b0f14;
-  --foreground: #f4f7fb;
   --radius: 0;
-  /* Shop design tokens (docs/SHOP-UX-PLAN.md §6): the storefront palette,
-     formalized as variables so shop surfaces share one styling basis. */
+  /* GearSwipe brand tokens: one palette, shared by every surface. Ink/paper
+     match the logo marks in public/brand/; accent is the "swipe" orange. */
   --gs-ink: #111111;
-  --gs-paper: #fafaf8;
+  --gs-paper: #f2f0ea;
+  --gs-paper-soft: #fafaf8;
+  --gs-accent: #ff5a1f;
   --gs-hairline: #deded7;
-  --gs-muted: #76766f;
+  --gs-muted: #8b8d8f;
+
+  --background: var(--gs-paper);
+  --foreground: var(--gs-ink);
 }
 
 @theme inline {
@@ -17,10 +20,13 @@
   --color-foreground: var(--foreground);
   --color-gs-ink: var(--gs-ink);
   --color-gs-paper: var(--gs-paper);
+  --color-gs-paper-soft: var(--gs-paper-soft);
+  --color-gs-accent: var(--gs-accent);
   --color-gs-hairline: var(--gs-hairline);
   --color-gs-muted: var(--gs-muted);
-  --font-sans: var(--font-space-grotesk);
-  --font-mono: var(--font-inter);
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
+  --font-display: var(--font-oswald);
 }
 
 * {
@@ -34,15 +40,30 @@ html {
 
 body {
   margin: 0;
-  background:
-    linear-gradient(90deg, rgba(117, 137, 159, 0.05) 1px, transparent 1px),
-    linear-gradient(180deg, rgba(117, 137, 159, 0.05) 1px, transparent 1px),
-    linear-gradient(135deg, rgba(107, 182, 255, 0.08), transparent 34%),
-    var(--background);
-  background-size: 34px 34px, 34px 34px, auto, auto;
+  background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-space-grotesk), Arial, Helvetica, sans-serif;
+  font-family: var(--font-plex-sans), Arial, Helvetica, sans-serif;
   text-rendering: optimizeLegibility;
+  /* Long words, emails and model numbers wrap instead of spilling out of
+     their boxes on narrow screens. */
+  overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
 }
 
 @layer base {
@@ -53,6 +74,6 @@ body {
 }
 
 ::selection {
-  background: rgba(107, 182, 255, 0.3);
-  color: #ffffff;
+  background: rgba(255, 90, 31, 0.25);
+  color: var(--gs-ink);
 }

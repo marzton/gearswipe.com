@@ -1,28 +1,21 @@
 import type { Metadata } from "next";
-import { Inter, Space_Grotesk } from "next/font/google";
+import { fontVariables } from "@/lib/fonts";
 import "./globals.css";
 
-const spaceGrotesk = Space_Grotesk({
-  variable: "--font-space-grotesk",
-  subsets: ["latin"],
-});
-
-const inter = Inter({
-  variable: "--font-inter",
-  subsets: ["latin"],
-});
-
 export const metadata: Metadata = {
-  title: "Gearswipe — Minimal Tech Store",
-  description:
-    "Gearswipe is a minimal storefront for custom PC builds, software keys, security hardware, parts, rewards, and connected tech products.",
-  icons: {
-    icon: "/favicon.svg",
-    shortcut: "/favicon.svg",
+  title: {
+    default: "GearSwipe — Quality survives the swipe.",
+    template: "%s — GearSwipe",
   },
+  description:
+    "GearSwipe finds products worth owning, tests what marketing doesn't, and revisits them after the hype is gone.",
   other: {
     "google-adsense-account": "ca-pub-5105781580031290",
   },
+};
+
+export const viewport = {
+  themeColor: "#111111",
 };
 
 export default function RootLayout({
@@ -32,11 +25,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body
-        className={`${spaceGrotesk.variable} ${inter.variable} antialiased`}
-      >
-        {children}
-      </body>
+      <body className={`${fontVariables} antialiased`}>{children}</body>
     </html>
   );
 }

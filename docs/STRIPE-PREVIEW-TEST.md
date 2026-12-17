@@ -52,31 +52,16 @@ restored Workers Builds token):
 npm run preview:deploy
 ```
 
-That is: build the app, derive the preview deploy config
-(`dist/server/wrangler.preview.json`, via
-`scripts/build-preview-deploy-config.mjs` — it takes the built config and
-rewrites only the Worker name, the D1 binding, and drops the production
-Workflow/service bindings; it refuses to emit a config that references
-the production database), then `wrangler deploy` that config. Before
-emitting anything, the generator also validates the **active** D1
-binding: it resolves the UUID Cloudflare actually holds for the database
-named `gearswipe-preview` (`wrangler d1 list --json`) and refuses if that
-UUID is not the canonical preview id in `wrangler.preview.toml` — or if
-the lookup cannot be resolved at all, which is why this step needs
-Cloudflare access configured, not just a checkout. The binding checks
-are structural on both sides: the generator parses `wrangler.preview
-.toml` and validates its actual `DB` binding entry, and it validates the
-built config's parsed `DB` binding is the production database it exists
-to rewrite — a matching id in a comment or another binding satisfies
-neither check. The emitted config carries the built config's
-`compatibility_date` and `compatibility_flags` through unchanged, and
-the generator asserts this before writing — but preservation is only
-half the rule: the built config must also **contain** the compatibility
-settings the SSR runtime needs (a pinned `compatibility_date` plus the
-flags `nodejs_compat` and `enable_nodejs_process_v2`). A built config
-missing any of them is refused, with the missing flag named, rather
-than faithfully copied. `tests/preview-test-env.test.mjs` covers all of
-this.
+The command builds the app, derives `dist/server/wrangler.preview.json`,
+and deploys the separate `gearswipe-preview` Worker. The generator copies only
+Worker packaging and static-asset settings. It never copies production routes,
+vars, schedules, or service/workflow bindings. It checks the active
+`gearswipe-preview` D1 UUID against the parsed preview TOML before emitting
+the single `DB` binding, and requires both pinned SSR compatibility flags.
+
+Before a remote deploy, run Wrangler with `--dry-run --config
+dist/server/wrangler.preview.json` and verify its only data or service binding
+is `DB (gearswipe-preview)`. The Worker uses only its workers.dev address.
 
 Do **not** substitute `wrangler deploy --config wrangler.preview.toml`:
 wrangler would try to bundle `worker/index.ts` itself and fail on

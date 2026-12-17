@@ -3,6 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { SiteHeader } from "../../../components/SiteHeader";
+import { SiteFooter } from "../../../components/SiteFooter";
 
 const useCases = ["Gaming", "CAD", "AI", "Workstation"];
 
@@ -107,21 +109,14 @@ export default function CustomPcBuildPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
-      <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
-            Gearswipe
+    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+      <SiteHeader />
+      <div className="mx-auto flex w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex justify-end gap-2 py-4">
+          <Link href="/signup" className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm text-[#F2F0EA]">
+            Join rewards
           </Link>
-          <div className="flex gap-2">
-            <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
-              Shop
-            </Link>
-            <Link href="/signup" className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm text-white">
-              Join rewards
-            </Link>
-          </div>
-        </header>
+        </div>
 
         <section className="grid gap-8 py-8 lg:grid-cols-[1.02fr_0.98fr] lg:items-start lg:py-10">
           <div>
@@ -390,6 +385,7 @@ export default function CustomPcBuildPage() {
           </div>
         </section>
       </div>
+      <SiteFooter />
     </main>
   );
 }
