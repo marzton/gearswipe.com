@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { StoreProductAction } from "../lib/store-catalog";
 import { useDropshipCheckout } from "./use-dropship-checkout";
 
 type StickyBuyBarProps = {
-  /** id of the page's inline price-and-buy box; the bar hides once it is reached. */
+  /** id of the page's inline Buy action; the bar hides once it is fully visible above the bar. */
   targetId: string;
   productId: string;
   name: string;
@@ -27,7 +27,9 @@ function DropshipBarButton({ productId, label }: { productId: string; label: str
         {busy ? "Starting…" : label}
       </button>
       {message ? (
-        <p className="max-w-[14rem] text-right text-xs text-[#5f5f59]" role="alert">
+        // The inline button's message is the one live region, so screen
+        // readers hear a checkout error once.
+        <p className="max-w-[14rem] text-right text-xs text-[#5f5f59]">
           {message}
         </p>
       ) : null}
@@ -39,8 +41,8 @@ function DropshipBarButton({ productId, label }: { productId: string; label: str
  * Stay-in-view buy bar for /shop/[slug] (idea from Google's Gemini Supply
  * sample store). While a shopper reads the description and specs, the
  * product name, price and Buy button stay pinned to the bottom of the
- * screen. It hides once the page's own price-and-buy box scrolls into view,
- * and stays hidden below it, so there is never a second Buy button on
+ * screen. It hides once the page's own Buy action is fully in view above
+ * it, and stays hidden below it, so there is never a second Buy button on
  * screen. It starts the same checkout as the inline button.
  */
 export function StickyBuyBar({
@@ -53,14 +55,21 @@ export function StickyBuyBar({
   externalPurchaseUrl,
 }: StickyBuyBarProps) {
   const [visible, setVisible] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const target = document.getElementById(targetId);
     if (!target || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => {
-      // Show only while the inline buy box is still below the screen.
-      setVisible(!entry.isIntersecting && entry.boundingClientRect.top > 0);
-    });
+    // The inline action counts as reached only once all of it sits above
+    // the bar, so the bar never hides while that Buy button is still
+    // under it or below the fold.
+    const barHeight = bar.current?.offsetHeight ?? 0;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setVisible(!entry.isIntersecting && entry.boundingClientRect.top > 0);
+      },
+      { rootMargin: `0px 0px -${barHeight}px 0px`, threshold: 1 },
+    );
     observer.observe(target);
     return () => observer.disconnect();
   }, [targetId]);
@@ -85,6 +94,7 @@ export function StickyBuyBar({
 
   return (
     <div
+      ref={bar}
       data-sticky-buy-bar
       aria-hidden={!visible}
       inert={!visible}

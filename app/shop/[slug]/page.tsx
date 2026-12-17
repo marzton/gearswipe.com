@@ -12,6 +12,7 @@ import { SiteFooter } from "../../../components/SiteFooter";
 export const dynamic = "force-dynamic";
 
 const BUY_BOX_ID = "buy-box";
+const BUY_ACTION_ID = "buy-box-action";
 
 /**
  * Shared object page for the public store catalog, rendered from catalog
@@ -98,43 +99,45 @@ export default async function ShopProductPage({
                 <p className="text-3xl font-semibold">{product.priceLabel}</p>
               </div>
 
-              {product.actionType === "external" ? (
-                product.externalPurchaseUrl ? (
-                  <a
-                    href={product.externalPurchaseUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
+              <div id={BUY_ACTION_ID}>
+                {product.actionType === "external" ? (
+                  product.externalPurchaseUrl ? (
+                    <a
+                      href={product.externalPurchaseUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
+                    >
+                      {product.actionLabel}
+                    </a>
+                  ) : (
+                    <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-[#7a7a74]">
+                      Not yet available
+                    </span>
+                  )
+                ) : product.actionType === "dropship" ? (
+                  <DropshipBuyButton productId={product.id} label={product.actionLabel} />
+                ) : product.actionType === "quote" ? (
+                  <Link
+                    href="/build/custom-pc"
+                    className="border border-[#111111] px-4 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
                   >
                     {product.actionLabel}
-                  </a>
+                  </Link>
                 ) : (
-                  <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-[#7a7a74]">
-                    Not yet available
-                  </span>
-                )
-              ) : product.actionType === "dropship" ? (
-                <DropshipBuyButton productId={product.id} label={product.actionLabel} />
-              ) : product.actionType === "quote" ? (
-                <Link
-                  href="/build/custom-pc"
-                  className="border border-[#111111] px-4 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
-                >
-                  {product.actionLabel}
-                </Link>
-              ) : (
-                <Link
-                  href="/shop"
-                  className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-                >
-                  {product.actionLabel} — in the shop
-                </Link>
-              )}
+                  <Link
+                    href="/shop"
+                    className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
+                  >
+                    {product.actionLabel} — in the shop
+                  </Link>
+                )}
+              </div>
             </div>
           </section>
         </div>
         <StickyBuyBar
-          targetId={BUY_BOX_ID}
+          targetId={BUY_ACTION_ID}
           productId={product.id}
           name={product.name}
           priceLabel={product.priceLabel}

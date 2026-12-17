@@ -8,7 +8,9 @@ test("product page renders the stay-in-view buy bar against its inline buy box",
   const page = read("app/shop/[slug]/page.tsx");
   assert.match(page, /<StickyBuyBar/);
   assert.match(page, /id=\{BUY_BOX_ID\}/);
-  assert.match(page, /targetId=\{BUY_BOX_ID\}/);
+  // The bar waits for the Buy action itself, not just the top of the box.
+  assert.match(page, /<div id=\{BUY_ACTION_ID\}>/);
+  assert.match(page, /targetId=\{BUY_ACTION_ID\}/);
 });
 
 test("inline Buy button and buy bar share one dropship checkout path", () => {
@@ -31,6 +33,10 @@ test("buy bar hides once the inline buy box is reached, so one Buy button shows"
   assert.match(bar, /IntersectionObserver/);
   assert.match(bar, /!entry\.isIntersecting && entry\.boundingClientRect\.top > 0/);
   assert.match(bar, /inert=\{!visible\}/);
+  assert.match(bar, /threshold: 1/);
+  assert.match(bar, /rootMargin: `0px 0px -\$\{barHeight\}px 0px`/);
+  // Only the inline button's message is a live region.
+  assert.doesNotMatch(bar, /role="alert"/);
 });
 
 test("shop catalog renders one titled section per category", () => {
@@ -82,6 +88,9 @@ test("home page shows the slider when listed products exist and keeps the plate 
   assert.match(home, /loadListedInventoryProducts/);
   const slider = read("components/launch-slider.tsx");
   assert.match(slider, /prefers-reduced-motion/);
+  // A visible Pause / Play control for the automatic advance.
+  assert.match(slider, /aria-pressed=\{stopped\}/);
+  assert.match(slider, /\{stopped \? "Play" : "Pause"\}/);
   for (const handler of ["onWheel", "onPointerDown", "onKeyDown", "onTouchStart"]) {
     assert.match(slider, new RegExp(`${handler}=\\{\\(\\) => setStopped\\(true\\)\\}`));
   }

@@ -136,6 +136,14 @@ export function LaunchSlider({ slides }: { slides: ReadonlyArray<LaunchSlide> })
           <div className="flex gap-2">
             <button
               type="button"
+              aria-pressed={stopped}
+              onClick={() => setStopped((value) => !value)}
+              className="border border-[#111111] px-4 py-2 font-[family-name:var(--font-plex-mono)] text-[11px] font-semibold uppercase tracking-[0.09em] transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]"
+            >
+              {stopped ? "Play" : "Pause"}
+            </button>
+            <button
+              type="button"
               aria-label="Previous product"
               onClick={() => {
                 setStopped(true);
