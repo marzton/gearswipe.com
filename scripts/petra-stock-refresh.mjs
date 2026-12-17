@@ -99,16 +99,24 @@ export function generatedStampToEpochMs(stamp) {
       stamp ?? "",
     );
   if (!m) return null;
-  let hour = Number(m[4]) % 12;
+  const [month, day, year, hour12, minute, second] = m.slice(1, 7).map(Number);
+  // A stamp that names no real calendar time is unreadable, never "fixed up".
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInMonth ||
+    hour12 < 1 ||
+    hour12 > 12 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return null;
+  }
+  let hour = hour12 % 12;
   if (m[7].toLowerCase() === "pm") hour += 12;
-  const wallAsUtc = Date.UTC(
-    Number(m[3]),
-    Number(m[1]) - 1,
-    Number(m[2]),
-    hour,
-    Number(m[5]),
-    Number(m[6]),
-  );
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute, second);
   // Guess with the offset at that wall time, then correct once, which
   // settles on the right side of a daylight-saving change.
   let utc = wallAsUtc + newYorkOffsetMinutes(wallAsUtc) * 60000;
@@ -127,11 +135,14 @@ const dollars = (cents) =>
 
 /**
  * Pure planner: which listed records get a stock refresh, which are held and
- * why, and the SQL for the refreshes. `now` is the new stock check time.
+ * why, and the SQL for the refreshes. `now` is the new stock check time
+ * (when Petra made the file); `retrievedAt` is when GearSwipe read it.
  */
-export function planStockRefresh(feedRows, listed, now) {
+export function planStockRefresh(feedRows, listed, now, retrievedAt = now) {
   if (!Number.isInteger(now) || now <= 0)
     throw new Error("now must be epoch milliseconds");
+  if (!Number.isInteger(retrievedAt) || retrievedAt <= 0)
+    throw new Error("retrievedAt must be epoch milliseconds");
   const bySku = new Map();
   for (const row of feedRows)
     if (!bySku.has(row.sourceId)) bySku.set(row.sourceId, row);
@@ -194,7 +205,7 @@ export function planStockRefresh(feedRows, listed, now) {
   const sql = updates.map(
     (u) =>
       `UPDATE inventory_records SET qty_on_hand = ${u.qty}, po_eta_date = ${sqlString(u.poEtaDate)}, ` +
-      `availability_checked_at = ${now}, retrieved_at = ${now}, ` +
+      `availability_checked_at = ${now}, retrieved_at = ${retrievedAt}, ` +
       `source_evidence_ref = ${sqlString(u.row.sourceEvidenceRef)}, source_payload_hash = ${sqlString(u.row.sourcePayloadHash)}, ` +
       `normalization_version = ${sqlString(PETRA_NORMALIZATION_VERSION)}, source_missing_since = NULL ` +
       `WHERE gs_id = ${sqlString(u.record.gs_id)} AND state = 'listed' ` +
@@ -215,7 +226,9 @@ if (
     process.exit(2);
   }
   const feed = parsePetraFeed(
-    readFileSync(args.file, "utf8"),
+    // Petra files are Windows-1252, decoded as the importer decodes them, so
+    // payload hashes match the importer's for the same file.
+    new TextDecoder("windows-1252").decode(readFileSync(args.file)),
     basename(args.file),
   );
   // The file's own stamp always wins, so --now can never make an old file
@@ -234,7 +247,14 @@ if (
     process.exit(2);
   }
   const listed = loadListed(JSON.parse(readFileSync(args.listed, "utf8")));
-  const { updates, held, sql } = planStockRefresh(feed.rows, listed, now);
+  // availability_checked_at is when Petra made the file; retrieved_at is
+  // when GearSwipe read it, which is now.
+  const { updates, held, sql } = planStockRefresh(
+    feed.rows,
+    listed,
+    now,
+    Date.now(),
+  );
 
   console.log(
     `Petra file: ${basename(args.file)}${feed.generatedStamp ? ` (${feed.generatedStamp})` : ""}`,

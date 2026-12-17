@@ -9,13 +9,15 @@ import {
 } from "../scripts/petra-stock-refresh.mjs";
 
 const FEED = parsePetraFeed(
-  readFileSync(
-    new URL("./fixtures/petra-prodlist-2026-12-10.csv", import.meta.url),
-    "utf8",
+  new TextDecoder("windows-1252").decode(
+    readFileSync(
+      new URL("./fixtures/petra-prodlist-2026-12-10.csv", import.meta.url),
+    ),
   ),
   "petra-prodlist-2026-12-10.csv",
 );
-const NOW = Date.UTC(2026, 11, 17, 14, 0, 0);
+const NOW = Date.UTC(2026, 11, 10, 15, 20, 1);
+const RETRIEVED = Date.UTC(2026, 11, 17, 14, 0, 0);
 
 function feedRow(sku) {
   const row = FEED.rows.find((r) => r.sourceId === sku);
@@ -45,7 +47,12 @@ const SKUS = ["PIOTSA2000LB", "HBSF20G5SIOT"];
 
 test("refreshes stock only, with the new check time, for listed items in the file", () => {
   const listed = SKUS.map((sku) => listedFor(sku, { qty_on_hand: 1 }));
-  const { updates, held, sql } = planStockRefresh(FEED.rows, listed, NOW);
+  const { updates, held, sql } = planStockRefresh(
+    FEED.rows,
+    listed,
+    NOW,
+    RETRIEVED,
+  );
   assert.equal(held.length, 0);
   assert.equal(updates.length, 2);
   sql.forEach((statement, i) => {
@@ -56,7 +63,7 @@ test("refreshes stock only, with the new check time, for listed items in the fil
     );
     assert.ok(
       setPart.includes(
-        `availability_checked_at = ${NOW}, retrieved_at = ${NOW}`,
+        `availability_checked_at = ${NOW}, retrieved_at = ${RETRIEVED}`,
       ),
     );
     // The new stock carries the new file's evidence.
@@ -154,4 +161,18 @@ test("the new check time comes from Petra's Generated stamp, read as New York ti
     Date.UTC(2026, 11, 1, 5, 0, 0),
   );
   assert.equal(generatedStampToEpochMs(null), null);
+});
+
+test("rejects a Generated stamp that names no real time", async () => {
+  const { generatedStampToEpochMs } =
+    await import("../scripts/petra-stock-refresh.mjs");
+  for (const bad of [
+    "Generated 13-10-2026 at 10:20:01am",
+    "Generated 02-30-2026 at 10:20:01am",
+    "Generated 12-40-2026 at 10:20:01am",
+    "Generated 12-10-2026 at 19:20:01pm",
+    "Generated 12-10-2026 at 10:75:01am",
+  ]) {
+    assert.equal(generatedStampToEpochMs(bad), null, bad);
+  }
 });
