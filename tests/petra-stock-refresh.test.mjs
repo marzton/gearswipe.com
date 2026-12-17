@@ -132,10 +132,10 @@ test("reads listed rows from a D1 response or a plain array, and rejects a bad c
   assert.throws(() => planStockRefresh(FEED.rows, rows, Number.NaN));
 });
 
-test("the new check time comes from Petra's Generated stamp, not the clock", async () => {
+test("the new check time comes from Petra's Generated stamp, read as New York time", async () => {
   const { generatedStampToEpochMs } =
     await import("../scripts/petra-stock-refresh.mjs");
-  // Dec 10 import stored 1796916000000 for "Generated 12-10-2026 at 10:20:01am".
+  // Dec 10 import stored 1796916000000 for "Generated 12-10-2026 at 10:20:01am" (EST, UTC-5).
   assert.equal(
     generatedStampToEpochMs("Generated 12-10-2026 at 10:20:01am"),
     1796916001000,
@@ -143,6 +143,15 @@ test("the new check time comes from Petra's Generated stamp, not the clock", asy
   assert.equal(
     generatedStampToEpochMs("Generated 12-17-2026 at 1:05:00pm"),
     Date.UTC(2026, 11, 17, 18, 5, 0),
+  );
+  // Daylight time is UTC-4.
+  assert.equal(
+    generatedStampToEpochMs("Generated 07-01-2026 at 9:00:00am"),
+    Date.UTC(2026, 6, 1, 13, 0, 0),
+  );
+  assert.equal(
+    generatedStampToEpochMs("Generated 12-01-2026 at 12:00:00am"),
+    Date.UTC(2026, 11, 1, 5, 0, 0),
   );
   assert.equal(generatedStampToEpochMs(null), null);
 });

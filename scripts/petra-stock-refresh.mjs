@@ -22,7 +22,8 @@
  *   node scripts/petra-stock-refresh.mjs --file <prodlist.csv> --listed <listed.json> [--now <epoch-ms>] [--out <file.sql>]
  *
  * The new stock check time is the file's own "Generated" stamp, not the
- * time the script runs; --now overrides it only for a file without one.
+ * time the script runs; --now is used only for a file without a readable
+ * stamp, and is ignored otherwise.
  *
  * <listed.json> holds the rows of:
  *   SELECT gs_id, source_provider, source_id, qty_on_hand, po_eta_date,
@@ -59,13 +60,38 @@ export function loadListed(raw) {
   return rows.filter((r) => (r.source_provider ?? "petra") === "petra");
 }
 
+/** Minutes America/New_York is behind UTC at the instant `utcMs`. */
+function newYorkOffsetMinutes(utcMs) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(new Date(utcMs))
+      .map((p) => [p.type, p.value]),
+  );
+  const asUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+    Number(parts.second),
+  );
+  return Math.round((utcMs - asUtc) / 60000);
+}
+
 /**
  * The feed's own "Generated MM-DD-YYYY at hh:mm:ssam" stamp as epoch ms,
- * read as US Eastern standard time (UTC-5), the same reading the Dec 10
- * import used. In daylight time (EDT, UTC-4) this lands one hour early,
- * which only makes stock expire sooner, never later.
- * The stock check time must be when Petra made the file, not
- * when we run the script, or an old file would look fresh.
+ * read as New York local time (EST or EDT, whichever was in force). The
+ * stock check time must be when Petra made the file, not when we run the
+ * script, or an old file would look fresh.
  */
 export function generatedStampToEpochMs(stamp) {
   const m =
@@ -75,14 +101,19 @@ export function generatedStampToEpochMs(stamp) {
   if (!m) return null;
   let hour = Number(m[4]) % 12;
   if (m[7].toLowerCase() === "pm") hour += 12;
-  return Date.UTC(
+  const wallAsUtc = Date.UTC(
     Number(m[3]),
     Number(m[1]) - 1,
     Number(m[2]),
-    hour + 5,
+    hour,
     Number(m[5]),
     Number(m[6]),
   );
+  // Guess with the offset at that wall time, then correct once, which
+  // settles on the right side of a daylight-saving change.
+  let utc = wallAsUtc + newYorkOffsetMinutes(wallAsUtc) * 60000;
+  utc = wallAsUtc + newYorkOffsetMinutes(utc) * 60000;
+  return utc;
 }
 
 const sqlString = (value) =>
@@ -187,9 +218,15 @@ if (
     readFileSync(args.file, "utf8"),
     basename(args.file),
   );
-  const now = args.now
-    ? Number(args.now)
-    : generatedStampToEpochMs(feed.generatedStamp);
+  // The file's own stamp always wins, so --now can never make an old file
+  // look fresh; it is only for a file whose stamp can't be read.
+  const stampMs = generatedStampToEpochMs(feed.generatedStamp);
+  if (stampMs && args.now && Number(args.now) !== stampMs) {
+    console.error(
+      `Ignoring --now: the file says it was generated at ${new Date(stampMs).toISOString()}.`,
+    );
+  }
+  const now = stampMs ?? (args.now ? Number(args.now) : null);
   if (!now) {
     console.error(
       "The file has no readable 'Generated' stamp; pass --now <epoch-ms> for when Petra made it.",
