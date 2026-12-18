@@ -71,11 +71,16 @@ function zaraz(): ZarazEcommerce | null {
   return typeof candidate?.ecommerce === "function" ? candidate.ecommerce.bind(candidate) : null;
 }
 
-function send(event: string, payload: Record<string, unknown>) {
+/** Hands one event to Zaraz. True only when zaraz.ecommerce was called. */
+function send(event: string, payload: Record<string, unknown>): boolean {
+  const ecommerce = zaraz();
+  if (!ecommerce) return false;
   try {
-    zaraz()?.(event, payload);
+    ecommerce(event, payload);
+    return true;
   } catch {
     // Tracking must never break the shop.
+    return false;
   }
 }
 
@@ -83,20 +88,50 @@ export function trackProductAdded(item: Item) {
   send("Product Added", productAddedPayload(item));
 }
 
-/**
- * Sends "Order Completed" once per order number in this browser, so a
- * refresh of the success page is not counted as a second sale.
- */
-export function trackOrderCompleted(order: Parameters<typeof orderCompletedPayload>[0] & { status: string }) {
-  if (!PAID_ORDER_STATUSES.includes(order.status)) return;
-  const payload = orderCompletedPayload(order);
-  if (!payload) return;
-  const key = `${TRACKED_PREFIX}${String(payload.order_id)}`;
+function readMarker(key: string): boolean {
   try {
-    if (window.localStorage.getItem(key)) return;
+    return Boolean(window.localStorage.getItem(key));
+  } catch {
+    return false;
+  }
+}
+
+function writeMarker(key: string) {
+  try {
     window.localStorage.setItem(key, "1");
   } catch {
-    // Storage blocked: send anyway; a duplicate beats a missing sale.
+    // Storage blocked: a refresh may count the sale again; a duplicate
+    // beats a missing sale.
   }
-  send("Order Completed", payload);
+}
+
+/**
+ * Sends "Order Completed" once per order number in this browser, so a
+ * refresh of the success page is not counted as a second sale. The
+ * once-only marker is written only after Zaraz took the event: if Zaraz
+ * hasn't loaded yet, this waits for it (up to `waitMs`), and if it never
+ * loads, nothing is marked, so a later visit still sends the sale.
+ * Resolves true when the event was handed to Zaraz.
+ */
+export async function trackOrderCompleted(
+  order: Parameters<typeof orderCompletedPayload>[0] & { status: string },
+  options: { waitMs?: number; stepMs?: number } = {},
+): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (!PAID_ORDER_STATUSES.includes(order.status)) return false;
+  const payload = orderCompletedPayload(order);
+  if (!payload) return false;
+  const key = `${TRACKED_PREFIX}${String(payload.order_id)}`;
+  if (readMarker(key)) return false;
+
+  const waitMs = options.waitMs ?? 10_000;
+  const stepMs = options.stepMs ?? 250;
+  for (let waited = 0; !zaraz() && waited < waitMs; waited += stepMs) {
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+  // Another tab may have sent it while this one waited.
+  if (readMarker(key)) return false;
+  if (!send("Order Completed", payload)) return false;
+  writeMarker(key);
+  return true;
 }

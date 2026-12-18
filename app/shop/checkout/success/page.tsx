@@ -40,7 +40,8 @@ export default function CheckoutSuccessPage() {
 
   useEffect(() => {
     // Take the Stripe session id out of the address bar once it is read, so
-    // analytics tags never see it; keep it for a refresh of this tab.
+    // events sent from this page don't carry it (page views on checkout
+    // pages are kept out of Zaraz in its dashboard). Keep it for a refresh.
     let sessionId = new URLSearchParams(window.location.search).get("session_id");
     if (sessionId) {
       try {
@@ -101,7 +102,7 @@ export default function CheckoutSuccessPage() {
               : data.order.status === "fulfilled" || data.order.status === "fulfillment_failed";
           if (settled) {
             if (kind === "dropship") {
-              trackOrderCompleted({
+              void trackOrderCompleted({
                 number: data.order.number,
                 testMode: data.order.testMode,
                 status: data.order.status,

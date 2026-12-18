@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { orderCompletedPayload, productAddedPayload } from "../lib/zaraz-ecommerce.ts";
+import { orderCompletedPayload, productAddedPayload, trackOrderCompleted } from "../lib/zaraz-ecommerce.ts";
 
 test("Product Added carries the item and its dollar price", () => {
   assert.deepEqual(
@@ -39,4 +39,67 @@ test("test-mode orders and orders without a number are never counted as sales", 
 test("no buyer details are sent", () => {
   const text = JSON.stringify(orderCompletedPayload({ number: "GS-1", amountCents: 1, productName: "x" }));
   for (const field of ["email", "phone", "address", "name\":\"Robert"]) assert.ok(!text.includes(field), field);
+});
+
+// --- trackOrderCompleted: status gate and once-only marker -------------
+
+
+function fakeWindow() {
+  const store = new Map();
+  const sent = [];
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+  };
+  return {
+    store,
+    sent,
+    loadZaraz() {
+      globalThis.window.zaraz = { ecommerce: (event, params) => sent.push([event, params]) };
+    },
+  };
+}
+
+const paid = { number: "GS-LIVE0001", status: "paid", amountCents: 20000, productId: "inv_1", productName: "Sub 8" };
+const fast = { waitMs: 20, stepMs: 5 };
+
+test("no Zaraz yet: nothing is marked, and a later visit still sends the sale", async (t) => {
+  t.after(() => delete globalThis.window);
+  const w = fakeWindow();
+  assert.equal(await trackOrderCompleted(paid, fast), false);
+  assert.equal(w.store.size, 0);
+  w.loadZaraz();
+  assert.equal(await trackOrderCompleted(paid, fast), true);
+  assert.deepEqual(w.sent.map(([event, p]) => [event, p.order_id]), [["Order Completed", "GS-LIVE0001"]]);
+});
+
+test("Zaraz that loads while waiting still gets the sale", async (t) => {
+  t.after(() => delete globalThis.window);
+  const w = fakeWindow();
+  setTimeout(() => w.loadZaraz(), 10);
+  assert.equal(await trackOrderCompleted(paid, { waitMs: 200, stepMs: 5 }), true);
+  assert.equal(w.sent.length, 1);
+});
+
+test("a refresh after a sent sale does not count it twice", async (t) => {
+  t.after(() => delete globalThis.window);
+  const w = fakeWindow();
+  w.loadZaraz();
+  assert.equal(await trackOrderCompleted(paid, fast), true);
+  assert.equal(await trackOrderCompleted(paid, fast), false);
+  assert.equal(w.sent.length, 1);
+});
+
+test("unpaid, refunded and test orders send nothing and leave no marker", async (t) => {
+  t.after(() => delete globalThis.window);
+  const w = fakeWindow();
+  w.loadZaraz();
+  for (const status of ["pending", "expired", "cancelled", "refunded"]) {
+    assert.equal(await trackOrderCompleted({ ...paid, status }, fast), false, status);
+  }
+  assert.equal(await trackOrderCompleted({ ...paid, testMode: true }, fast), false);
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.store.size, 0);
 });
