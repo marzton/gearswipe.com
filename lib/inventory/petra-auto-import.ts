@@ -1,0 +1,296 @@
+import PostalMime from "postal-mime";
+
+import type { MailSender } from "../dropship-notifications.ts";
+import { resolveMailRoute } from "../mail-routing.ts";
+import { parsePetraFeed } from "./petra.ts";
+import {
+  applyStockRefresh,
+  decodePetraBytes,
+  generatedStampToEpochMs,
+  loadListedFromDb,
+  planStockRefresh,
+  STOCK_CHECK_MAX_AGE_DAYS,
+  stockFreshness,
+  type RefreshDb,
+} from "./petra-stock-refresh.ts";
+
+/**
+ * Automatic Petra stock import. A Petra product list (prodlist.csv) reaches
+ * the gearswipe Worker one of two ways, and both end in the same guarded,
+ * stock-only refresh that the admin Petra stock page applies by hand:
+ *
+ *   1. Email: a message to PETRA_FEED_ADDRESS with the CSV attached, from an
+ *      allowed sender whose mail passed SPF or DKIM (worker email handler).
+ *   2. Feed link: the daily cron fetches PETRA_FEED_URL, when that secret is
+ *      set (for a feed link or file Petra hosts for the dealer account).
+ *
+ * Only quantity, PO date and the stock-check time change. Prices, costs and
+ * listings never change here; an item whose cost or MAP no longer fits its
+ * price is held and named in the summary email instead.
+ */
+
+export const PETRA_FEED_ADDRESS = "petra-feed@gearswipe.com";
+/** Used when PETRA_FEED_SENDERS is not set: only mail from petra.com. */
+export const DEFAULT_PETRA_FEED_SENDERS = "@petra.com";
+
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A file stamped further ahead than this is refused as misdated. */
+const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
+
+type Db = RefreshDb & Parameters<typeof loadListedFromDb>[0];
+
+export type PetraImportResult = {
+  ok: boolean;
+  source: string;
+  file: string;
+  generated: string | null;
+  reason?: string;
+  applied: string[];
+  skipped: string[];
+  held: { sku: string; reason: string }[];
+  changes: { sku: string; qtyBefore: number | null; qtyAfter: number; notes: string[] }[];
+  expiresAt: number | null;
+};
+
+function refused(source: string, file: string, reason: string, generated: string | null = null): PetraImportResult {
+  return { ok: false, source, file, generated, reason, applied: [], skipped: [], held: [], changes: [], expiresAt: null };
+}
+
+/**
+ * Plans and applies one Petra file. Refuses a file with no readable
+ * Generated stamp, one stamped in the future, or one already older than the
+ * checkout limit, so a stale or misdated file never touches the shop.
+ */
+export async function importPetraFile(
+  db: Db,
+  bytes: Uint8Array | ArrayBuffer,
+  fileName: string,
+  opts: { source: string; now?: number },
+): Promise<PetraImportResult> {
+  const now = opts.now ?? Date.now();
+  const file = fileName.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 120) || "prodlist.csv";
+  const size = bytes instanceof Uint8Array ? bytes.byteLength : bytes.byteLength;
+  if (size <= 0 || size > MAX_FILE_BYTES) {
+    return refused(opts.source, file, "The file is empty or larger than 20 MB.");
+  }
+  let feed;
+  try {
+    feed = parsePetraFeed(decodePetraBytes(bytes), file);
+  } catch (error) {
+    return refused(opts.source, file, error instanceof Error ? error.message : "Not a Petra product list.");
+  }
+  const checkedAt = generatedStampToEpochMs(feed.generatedStamp);
+  if (!checkedAt) {
+    return refused(opts.source, file, "The file has no readable 'Generated' date.", feed.generatedStamp);
+  }
+  if (checkedAt > now + FUTURE_TOLERANCE_MS) {
+    return refused(opts.source, file, "The file's 'Generated' date is in the future.", feed.generatedStamp);
+  }
+  if (now - checkedAt > STOCK_CHECK_MAX_AGE_DAYS * DAY_MS) {
+    return refused(
+      opts.source,
+      file,
+      `The file is more than ${STOCK_CHECK_MAX_AGE_DAYS} days old, so checkout would still refuse it.`,
+      feed.generatedStamp,
+    );
+  }
+
+  const listed = await loadListedFromDb(db);
+  const plan = planStockRefresh(feed.rows, listed, checkedAt, now);
+  const { applied, skipped } = await applyStockRefresh(db, plan.updates, checkedAt, now);
+  const after = stockFreshness(await loadListedFromDb(db), now);
+  return {
+    ok: true,
+    source: opts.source,
+    file,
+    generated: feed.generatedStamp,
+    applied,
+    skipped,
+    held: plan.held.map((h) => ({ sku: h.record.source_id, reason: h.reason })),
+    changes: plan.updates.map((u) => ({
+      sku: u.record.source_id,
+      qtyBefore: u.record.qty_on_hand,
+      qtyAfter: u.qty,
+      notes: u.notes,
+    })),
+    expiresAt: after.expiresAt,
+  };
+}
+
+/** Bare address from a header value like `Name <a@b.com>`. */
+export function bareAddress(value: string): string {
+  const angle = value.match(/<([^>]+)>/);
+  return (angle ? angle[1] : value).trim().toLowerCase();
+}
+
+/**
+ * Whether a sender may feed stock. The list holds full addresses and
+ * `@domain` entries, comma separated. An empty list allows no one.
+ */
+export function isAllowedPetraSender(from: string, allowList: string): boolean {
+  const address = bareAddress(from);
+  const at = address.lastIndexOf("@");
+  if (at < 1) return false;
+  const domain = address.slice(at);
+  return allowList
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean)
+    .some((entry) => (entry.startsWith("@") ? domain === entry : address === entry));
+}
+
+/**
+ * Whether the receiving mail server recorded an SPF or DKIM pass. Cloudflare
+ * Email Routing adds these results; a message without them is refused, since
+ * a From address alone is easy to fake.
+ */
+export function senderAuthenticated(headers: { get(name: string): string | null }): boolean {
+  const results = [
+    headers.get("authentication-results"),
+    headers.get("arc-authentication-results"),
+    headers.get("received-spf"),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return /\b(spf=pass|dkim=pass)\b/.test(results) || /^\s*pass\b/.test(headers.get("received-spf")?.toLowerCase() ?? "");
+}
+
+/** The first CSV attachment in a raw message, if any. */
+export async function findCsvAttachment(
+  raw: ArrayBuffer | Uint8Array | string,
+): Promise<{ name: string; bytes: Uint8Array } | null> {
+  const email = await PostalMime.parse(raw, { attachmentEncoding: "arraybuffer" });
+  for (const attachment of email.attachments ?? []) {
+    const name = attachment.filename ?? "";
+    const type = (attachment.mimeType ?? "").toLowerCase();
+    if (!/\.csv$/i.test(name) && type !== "text/csv") continue;
+    const content = attachment.content;
+    const bytes =
+      typeof content === "string"
+        ? new TextEncoder().encode(content)
+        : new Uint8Array(content as ArrayBuffer);
+    return { name: name || "prodlist.csv", bytes };
+  }
+  return null;
+}
+
+export type IncomingPetraMail = {
+  from: string;
+  to: string;
+  headers: { get(name: string): string | null };
+  raw: ArrayBuffer | Uint8Array;
+};
+
+/** Email path: checks the sender, finds the CSV and imports it. */
+export async function importPetraMail(
+  db: Db,
+  message: IncomingPetraMail,
+  opts: { allowedSenders?: string; now?: number },
+): Promise<PetraImportResult> {
+  const source = `email from ${bareAddress(message.from)}`;
+  const allowList = opts.allowedSenders ?? DEFAULT_PETRA_FEED_SENDERS;
+  if (!isAllowedPetraSender(message.from, allowList)) {
+    return refused(source, "-", "The sender isn't on the Petra feed sender list (PETRA_FEED_SENDERS).");
+  }
+  if (!senderAuthenticated(message.headers)) {
+    return refused(source, "-", "The message didn't pass SPF or DKIM, so its sender can't be trusted.");
+  }
+  const attachment = await findCsvAttachment(message.raw);
+  if (!attachment) return refused(source, "-", "The message has no .csv attachment.");
+  return importPetraFile(db, attachment.bytes, attachment.name, { source, now: opts.now });
+}
+
+/** Feed-link path: fetches the configured URL and imports it. */
+export async function importPetraUrl(
+  db: Db,
+  url: string,
+  opts: { fetcher?: typeof fetch; now?: number },
+): Promise<PetraImportResult> {
+  const fetcher = opts.fetcher ?? fetch;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return refused("feed link", "-", "PETRA_FEED_URL is not a valid address.");
+  }
+  if (parsed.protocol !== "https:") {
+    return refused("feed link", "-", "PETRA_FEED_URL must be an https address.");
+  }
+  const source = `feed link on ${parsed.hostname}`;
+  let response: Response;
+  try {
+    response = await fetcher(parsed.toString(), { redirect: "follow" });
+  } catch (error) {
+    return refused(source, "-", `The feed link couldn't be reached: ${error instanceof Error ? error.message : "network error"}.`);
+  }
+  if (!response.ok) return refused(source, "-", `The feed link answered HTTP ${response.status}.`);
+  const name = parsed.pathname.split("/").pop() || "prodlist.csv";
+  return importPetraFile(db, new Uint8Array(await response.arrayBuffer()), name, { source, now: opts.now });
+}
+
+function formatTime(ms: number | null): string {
+  if (!ms) return "unknown";
+  return new Date(ms).toLocaleString("en-US", {
+    timeZone: "America/New_York",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
+
+export function buildImportSummaryEmail(
+  result: PetraImportResult,
+  stockPageUrl: string,
+): { subject: string; text: string; html: string } {
+  if (!result.ok) {
+    const subject = "GearSwipe: Petra stock import refused a file";
+    const lines = [
+      `A Petra stock file was refused, so nothing changed.`,
+      ``,
+      `Source: ${result.source}`,
+      `File: ${result.file}`,
+      `Reason: ${result.reason}`,
+      ``,
+      `You can upload the file by hand at ${stockPageUrl}.`,
+    ];
+    return { subject, text: lines.join("\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
+  }
+  const subject =
+    result.held.length || result.skipped.length
+      ? `GearSwipe: Petra stock updated for ${result.applied.length}, ${result.held.length + result.skipped.length} need a look`
+      : `GearSwipe: Petra stock updated for ${result.applied.length} items`;
+  const lines = [
+    `Petra stock from ${result.file} (${result.generated}) was applied.`,
+    `Checkout now sells these items until ${formatTime(result.expiresAt)}.`,
+    ``,
+    ...result.changes
+      .filter((c) => result.applied.includes(c.sku))
+      .map((c) => `Updated ${c.sku}: ${c.qtyBefore ?? "?"} → ${c.qtyAfter}${c.notes.length ? ` (${c.notes.join("; ")})` : ""}`),
+    ...result.held.map((h) => `Held ${h.sku}: ${h.reason}`),
+    ...result.skipped.map((s) => `Skipped ${s}: the record changed while the file was applied`),
+    ``,
+    `Source: ${result.source}. Details: ${stockPageUrl}`,
+  ];
+  return { subject, text: lines.join("\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
+}
+
+/** Emails the import result to the GearSwipe support route. */
+export async function sendImportSummary(
+  result: PetraImportResult,
+  send: MailSender,
+  siteOrigin: string,
+): Promise<boolean> {
+  const route = resolveMailRoute("Gearswipe", "support");
+  if (!route.to.length) return false;
+  const built = buildImportSummaryEmail(result, `${siteOrigin}/admin/stock`);
+  const sent = await send({ to: [...route.to], cc: [...route.cc], from: route.from, ...built });
+  return sent.success;
+}

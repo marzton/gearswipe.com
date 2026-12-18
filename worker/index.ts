@@ -8,6 +8,12 @@ import { storeMailSubmission } from "../lib/mail-store";
 import { LANDING_PAGE_HTML } from "./landing-page";
 import { runStockAlert } from "../lib/inventory/stock-alert";
 import { createResendMailSender } from "../lib/dropship-mailer";
+import {
+  importPetraMail,
+  importPetraUrl,
+  PETRA_FEED_ADDRESS,
+  sendImportSummary,
+} from "../lib/inventory/petra-auto-import";
 
 export { GearSwipeProductResearchWorkflow } from "./workflows/product-research";
 export { GearSwipeDiscoveryWorkflow } from "./workflows/discovery";
@@ -20,6 +26,10 @@ interface Env {
   GS_API: Fetcher;
   CLOUDFLARE_ACCESS_AUDIENCE?: string;
   CLOUDFLARE_ACCESS_TEAM_DOMAIN?: string;
+  /** Optional: https link to Petra's product list, fetched by the daily cron. */
+  PETRA_FEED_URL?: string;
+  /** Who may email Petra files to petra-feed@: addresses and @domains, comma separated. */
+  PETRA_FEED_SENDERS?: string;
   EMAIL?: {
     send(input: {
       to: string | string[];
@@ -164,6 +174,27 @@ const worker = {
   }, env: Env, ctx: ExecutionContext): Promise<void> {
     (globalThis as typeof globalThis & { __GEARSWIPE_ENV__?: Env }).__GEARSWIPE_ENV__ = env;
 
+    // Petra product lists sent to petra-feed@ update stock automatically.
+    if (message.to.trim().toLowerCase() === PETRA_FEED_ADDRESS) {
+      const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
+      const result = await importPetraMail(
+        env.DB as unknown as Parameters<typeof importPetraMail>[0],
+        { from: message.from, to: message.to, headers: message.headers, raw },
+        { allowedSenders: env.PETRA_FEED_SENDERS },
+      ).catch((error) => {
+        console.error("petra email import failed:", error);
+        return null;
+      });
+      if (result) {
+        console.log(
+          `petra email import: ok=${result.ok} applied=${result.applied.length} held=${result.held.length}` +
+            (result.reason ? ` reason=${result.reason}` : ""),
+        );
+        await sendImportSummary(result, createResendMailSender(), "https://gearswipe.com").catch(() => false);
+      }
+      return;
+    }
+
     const route = resolveMailRoute(
       message.to.includes("goldshore") ? "Gold Shore" : "Gearswipe",
       message.to.includes("quote")
@@ -212,12 +243,26 @@ const worker = {
   // before the listed Petra items' stock check runs out, and daily after.
   async scheduled(_controller: unknown, env: Env, ctx: ExecutionContext): Promise<void> {
     (globalThis as typeof globalThis & { __GEARSWIPE_ENV__?: Env }).__GEARSWIPE_ENV__ = env;
+    const db = env.DB as unknown as Parameters<typeof importPetraUrl>[0];
+    // When a Petra feed link is configured, pull it first so the stock alert
+    // below reports the state after today's file.
+    const pull = env.PETRA_FEED_URL
+      ? importPetraUrl(db, env.PETRA_FEED_URL, {})
+          .then(async (result) => {
+            console.log(
+              `petra feed import: ok=${result.ok} applied=${result.applied.length} held=${result.held.length}` +
+                (result.reason ? ` reason=${result.reason}` : ""),
+            );
+            await sendImportSummary(result, createResendMailSender(), "https://gearswipe.com");
+          })
+          .catch((error) => console.error("petra feed import failed:", error))
+      : Promise.resolve();
     ctx.waitUntil(
-      runStockAlert(env.DB as unknown as Parameters<typeof runStockAlert>[0], createResendMailSender(), {
+      pull.then(() => runStockAlert(env.DB as unknown as Parameters<typeof runStockAlert>[0], createResendMailSender(), {
         siteOrigin: "https://gearswipe.com",
       })
         .then((result) => console.log(`stock alert: ${result.level}, sent=${result.sent}`))
-        .catch((error) => console.error("stock alert failed:", error)),
+        .catch((error) => console.error("stock alert failed:", error))),
     );
   },
 };
