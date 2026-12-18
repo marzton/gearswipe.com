@@ -259,6 +259,14 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         continue;
       }
 
+      // A newer file already found this row missing from Petra's list. This
+      // older file can't re-date its stock check or change it.
+      if (existing.sourceMissingSince != null && existing.sourceMissingSince >= checkedAt) {
+        run.rowsSkipped += 1;
+        skipped.push(row.sourceEvidenceRef);
+        olderThanStored += 1;
+        continue;
+      }
       const changes = diffRecord(existing, row);
       // A file older than the stored stock check can't change the record: its
       // values would sit under the newer check time and pass checkout as

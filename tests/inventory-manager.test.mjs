@@ -199,9 +199,11 @@ test("an older file can neither clear nor set a newer file's missing marker", as
     const records = await store.listRecordsByProvider(PETRA_PROVIDER);
     const gone = records.find((r) => r.sourceId === dropped.sourceId);
     assert.equal(gone.sourceMissingSince, T2);
-    // An older file that still lists it doesn't bring it back.
+    // An older file that still lists it doesn't bring it back or re-date its check.
+    const checkedBefore = (await store.getRecord(gone.gsId)).availabilityCheckedAt;
     await importFeed(store, { ...importOptions(feed.rows, T2 + 1000), checkedAt: T1 });
     assert.equal((await store.getRecord(gone.gsId)).sourceMissingSince, T2);
+    assert.equal((await store.getRecord(gone.gsId)).availabilityCheckedAt, checkedBefore);
     // An older file that leaves out a row the newest file saw doesn't mark it missing.
     const kept = records.find((r) => r.gsId !== gone.gsId);
     const withoutKept = feed.rows.filter((row) => row.sourceId !== kept.sourceId);

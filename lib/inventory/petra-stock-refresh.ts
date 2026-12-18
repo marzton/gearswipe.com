@@ -66,7 +66,7 @@ export const LISTED_FOR_REFRESH_SQL =
   "(SELECT MAX(COALESCE(json_extract(r2.detail_json, '$.sourceCheckedAt'), r2.started_at)) " +
   "FROM inventory_import_runs r2 WHERE r2.source_provider = inventory_records.source_provider " +
   "AND r2.status = 'completed') AS newest_import_at " +
-  "FROM inventory_records WHERE state = 'listed'";
+  "FROM inventory_records WHERE state = 'listed' AND source_provider = 'petra'";
 
 export function loadListed(raw: unknown): ListedRecord[] {
   const rows = (
