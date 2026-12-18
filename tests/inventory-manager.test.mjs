@@ -160,6 +160,18 @@ test("an import keeps the feed's own time as the stock check and the real clock 
   }
 });
 
+test("re-importing an older file never moves a newer stock check backwards", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, { ...importOptions(feed.rows, T1), checkedAt: T1 });
+    await importFeed(store, { ...importOptions(feed.rows, T1 + 1000), checkedAt: T0 });
+    const [record] = await store.listRecordsByProvider(PETRA_PROVIDER);
+    assert.equal(record.availabilityCheckedAt, T1);
+  } finally {
+    close();
+  }
+});
+
 test("acceptance 3: changed-row re-import files proposals only — approved values and rejected state are untouchable", async () => {
   const { store, close } = freshStore();
   try {

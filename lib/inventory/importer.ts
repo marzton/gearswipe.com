@@ -270,7 +270,11 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
       if (existing.sourceMissingSince !== null) patch.sourceMissingSince = null;
 
       if (changes.length === 0) {
-        patch.availabilityCheckedAt = checkedAt;
+        // Never move a stock check backwards: an older file can't undo a
+        // newer check (the stock refresh keeps the same ordering).
+        if (existing.availabilityCheckedAt == null || existing.availabilityCheckedAt < checkedAt) {
+          patch.availabilityCheckedAt = checkedAt;
+        }
         await store.updateRecord(existing.gsId, patch);
         run.rowsUnchanged += 1;
         continue;
@@ -281,7 +285,11 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         for (const change of changes) {
           (patch as Record<string, unknown>)[change.field] = change.to;
         }
-        patch.availabilityCheckedAt = checkedAt;
+        // Never move a stock check backwards: an older file can't undo a
+        // newer check (the stock refresh keeps the same ordering).
+        if (existing.availabilityCheckedAt == null || existing.availabilityCheckedAt < checkedAt) {
+          patch.availabilityCheckedAt = checkedAt;
+        }
         await store.updateRecord(existing.gsId, patch);
       } else {
         // Operator-acted record: file the change as a pending proposal and
