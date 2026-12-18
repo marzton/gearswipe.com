@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { parsePetraFeed } from "../lib/inventory/petra.ts";
+import { decodePetraBytes } from "../lib/inventory/petra-stock-refresh.ts";
+import {
+  buildImportSummaryEmail,
+  findCsvAttachment,
+  importPetraFile,
+  importPetraMail,
+  importPetraUrl,
+  isAllowedPetraSender,
+  senderAuthenticated,
+} from "../lib/inventory/petra-auto-import.ts";
+
+const DAY = 24 * 60 * 60 * 1000;
+const FIXTURE = readFileSync(
+  new URL("./fixtures/petra-prodlist-2026-12-10.csv", import.meta.url),
+);
+const FEED = parsePetraFeed(decodePetraBytes(FIXTURE), "fixture.csv");
+const FILE_TIME = Date.UTC(2026, 11, 10, 15, 20, 1);
+const NOW = FILE_TIME + 2 * 60 * 60 * 1000;
+
+function listedFor(sku, overrides = {}) {
+  const row = FEED.rows.find((r) => r.sourceId === sku);
+  return {
+    gs_id: `inv_${sku}`,
+    source_provider: "petra",
+    source_payload_hash: `stored-hash-${sku}`,
+    source_missing_since: null,
+    newest_pending_proposal_at: null,
+    source_id: sku,
+    qty_on_hand: 1,
+    po_eta_date: null,
+    dealer_cost_cents: row.dealerCostCents,
+    map_cents: row.mapCents,
+    approved_selling_price_cents: Math.max(row.mapCents ?? 0, row.dealerCostCents + 100),
+    availability_checked_at: FILE_TIME - 8 * DAY,
+    ...overrides,
+  };
+}
+
+function fakeDb(listed) {
+  const batches = [];
+  return {
+    batches,
+    prepare(sql) {
+      return {
+        sql,
+        params: [],
+        bind(...values) {
+          return { ...this, params: values };
+        },
+        async run() {
+          return { meta: { changes: 1 } };
+        },
+        async all() {
+          return { results: listed };
+        },
+      };
+    },
+    async batch(statements) {
+      batches.push(statements);
+      return Promise.all(statements.map((s) => s.run()));
+    },
+  };
+}
+
+function headers(map) {
+  const lower = Object.fromEntries(Object.entries(map).map(([k, v]) => [k.toLowerCase(), v]));
+  return { get: (name) => lower[name.toLowerCase()] ?? null };
+}
+
+function rawMail({ from, attachment = FIXTURE, filename = "prodlist.csv" }) {
+  const boundary = "BOUNDARY42";
+  const b64 = Buffer.from(attachment).toString("base64").replace(/.{76}/g, "$&\r\n");
+  return Buffer.from(
+    [
+      `From: ${from}`,
+      "To: petra-feed@gearswipe.com",
+      "Subject: Product list",
+      "MIME-Version: 1.0",
+      `Content-Type: multipart/mixed; boundary="${boundary}"`,
+      "",
+      `--${boundary}`,
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Attached.",
+      `--${boundary}`,
+      `Content-Type: text/csv; name="${filename}"`,
+      `Content-Disposition: attachment; filename="${filename}"`,
+      "Content-Transfer-Encoding: base64",
+      "",
+      b64,
+      `--${boundary}--`,
+      "",
+    ].join("\r\n"),
+  );
+}
+
+const PASS = headers({ "Authentication-Results": "mx.cloudflare.net; spf=pass smtp.mailfrom=petra.com; dkim=pass" });
+
+test("sender list takes addresses and @domains, and allows no one when empty", () => {
+  assert.equal(isAllowedPetraSender("Petra Data <data@petra.com>", "@petra.com"), true);
+  assert.equal(isAllowedPetraSender("data@petra.com.evil.io", "@petra.com"), false);
+  assert.equal(isAllowedPetraSender("rob@gmail.com", "@petra.com, rob@gmail.com"), true);
+  assert.equal(isAllowedPetraSender("other@gmail.com", "@petra.com, rob@gmail.com"), false);
+  assert.equal(isAllowedPetraSender("data@petra.com", ""), false);
+});
+
+test("a message needs an SPF or DKIM pass", () => {
+  assert.equal(senderAuthenticated(PASS), true);
+  assert.equal(senderAuthenticated(headers({ "Authentication-Results": "mx; spf=fail; dkim=none" })), false);
+  assert.equal(senderAuthenticated(headers({})), false);
+});
+
+test("finds the CSV attachment in a raw message", async () => {
+  const found = await findCsvAttachment(rawMail({ from: "data@petra.com" }));
+  assert.equal(found.name, "prodlist.csv");
+  assert.deepEqual(Buffer.from(found.bytes), FIXTURE);
+});
+
+test("an allowed, authenticated email applies the guarded stock refresh", async () => {
+  const db = fakeDb([listedFor("PIOTSA2000LB"), listedFor("HBSF20G5SIOT")]);
+  const result = await importPetraMail(
+    db,
+    { from: "data@petra.com", to: "petra-feed@gearswipe.com", headers: PASS, raw: rawMail({ from: "data@petra.com" }) },
+    { now: NOW },
+  );
+  assert.equal(result.ok, true, result.reason);
+  assert.deepEqual(result.applied.sort(), ["HBSF20G5SIOT", "PIOTSA2000LB"]);
+  assert.equal(db.batches.length, 1);
+  // Stock check time is the file's own stamp, not the arrival time.
+  assert.equal(db.batches[0][0].params[2], FILE_TIME);
+  assert.equal(db.batches[0][0].params[3], NOW);
+});
+
+test("email from an unlisted or unauthenticated sender changes nothing", async () => {
+  const db = fakeDb([listedFor("PIOTSA2000LB")]);
+  const stranger = await importPetraMail(
+    db,
+    { from: "x@evil.io", to: "petra-feed@gearswipe.com", headers: PASS, raw: rawMail({ from: "x@evil.io" }) },
+    { now: NOW },
+  );
+  assert.equal(stranger.ok, false);
+  const spoofed = await importPetraMail(
+    db,
+    { from: "data@petra.com", to: "petra-feed@gearswipe.com", headers: headers({}), raw: rawMail({ from: "data@petra.com" }) },
+    { now: NOW },
+  );
+  assert.equal(spoofed.ok, false);
+  assert.equal(db.batches.length, 0);
+});
+
+test("a file over 7 days old or stamped in the future is refused", async () => {
+  const db = fakeDb([listedFor("PIOTSA2000LB")]);
+  const old = await importPetraFile(db, FIXTURE, "prodlist.csv", { source: "test", now: FILE_TIME + 8 * DAY });
+  assert.equal(old.ok, false);
+  assert.match(old.reason, /more than 7 days old/);
+  const future = await importPetraFile(db, FIXTURE, "prodlist.csv", { source: "test", now: FILE_TIME - DAY });
+  assert.equal(future.ok, false);
+  assert.match(future.reason, /future/);
+  assert.equal(db.batches.length, 0);
+});
+
+test("the feed link must be https and a failed fetch changes nothing", async () => {
+  const db = fakeDb([listedFor("PIOTSA2000LB")]);
+  const plain = await importPetraUrl(db, "http://feeds.example.com/prodlist.csv", { now: NOW });
+  assert.match(plain.reason, /https/);
+  const down = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
+    now: NOW,
+    fetcher: async () => new Response("nope", { status: 403 }),
+  });
+  assert.match(down.reason, /HTTP 403/);
+  const ok = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
+    now: NOW,
+    fetcher: async () => new Response(FIXTURE),
+  });
+  assert.equal(ok.ok, true, ok.reason);
+  assert.deepEqual(ok.applied, ["PIOTSA2000LB"]);
+});
+
+test("summary email says what changed, or why a file was refused", () => {
+  const refused = buildImportSummaryEmail(
+    { ok: false, source: "email from x@evil.io", file: "-", generated: null, reason: "not allowed", applied: [], skipped: [], held: [], changes: [], expiresAt: null },
+    "https://gearswipe.com/admin/stock",
+  );
+  assert.match(refused.subject, /refused/);
+  assert.match(refused.text, /nothing changed/);
+  const applied = buildImportSummaryEmail(
+    {
+      ok: true,
+      source: "email from data@petra.com",
+      file: "prodlist.csv",
+      generated: "Generated 12-10-2026 at 10:20:01am",
+      applied: ["A"],
+      skipped: [],
+      held: [{ sku: "B", reason: "MAP above price" }],
+      changes: [{ sku: "A", qtyBefore: 1, qtyAfter: 5, notes: [] }],
+      expiresAt: FILE_TIME + 7 * DAY,
+    },
+    "https://gearswipe.com/admin/stock",
+  );
+  assert.match(applied.subject, /updated for 1, 1 need a look/);
+  assert.match(applied.text, /Updated A: 1 → 5/);
+  assert.match(applied.text, /Held B: MAP above price/);
+});
