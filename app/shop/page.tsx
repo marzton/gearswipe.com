@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { ContactForm, SubscribeForm } from "../../components/mail-forms";
-import { StoreProductCard } from "../../components/product-card";
 import { ShopFooter, ShopNav } from "../../components/shop-chrome";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
 import { Container } from "../../components/ui/container";
