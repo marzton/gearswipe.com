@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { AccountControls } from "./account-controls";
 
 // Journal and Build a PC left the top menu (Rob, Dec 16, 2026); both pages
 // still exist and stay linked from the footer.
@@ -57,6 +58,7 @@ export function SiteHeader() {
           >
             Cart
           </Link>
+          <AccountControls />
         </div>
 
         <button
@@ -102,6 +104,9 @@ export function SiteHeader() {
               <Link href="/cart" onClick={() => setOpen(false)} className="block text-[#FF5A1F]">
                 Cart
               </Link>
+            </li>
+            <li>
+              <AccountControls layout="stack" onNavigate={() => setOpen(false)} />
             </li>
           </ul>
         </nav>
