@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import {
+  cancelDropshipCheckout,
   cancelDropshipOrder,
   listDropshipOrders,
   markOrderedWithSupplier,
@@ -18,6 +19,7 @@ const migrations = [
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
   "0017_dropship_order_tax.sql",
+  "0018_dropship_checkout_groups.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -264,4 +266,41 @@ test("ship: a changed tracking number lets the shipped email go again; the same 
   assert.equal(getRow(sqlite, id).buyer_shipped_notified_at, NOW);
   await markShipped(db, id, { carrier: "fedex", trackingNumber: "123456789012", now: NOW + 2 });
   assert.equal(getRow(sqlite, id).buyer_shipped_notified_at, null);
+});
+
+test("refunding one item of a cart order refunds only its price and tax share", async () => {
+  const { sqlite, db } = createDb();
+  const lead = insertOrder(sqlite, { checkout_id: "dsc_c1", stripe_payment_intent: "pi_c1", tax_cents: 2000, total_cents: 27000 });
+  insertOrder(sqlite, { checkout_id: "dsc_c1", stripe_session_id: null, stripe_payment_intent: "pi_c1", amount_cents: 30000, tax_cents: 2400, total_cents: 32400 });
+  const stripe = fakeStripe();
+  const result = await cancelDropshipOrder(db, stripe, lead, { refund: true, now: NOW });
+  assert.equal(result.ok, true);
+  assert.equal(stripe.calls.length, 1);
+  assert.equal(stripe.calls[0].params.payment_intent, "pi_c1");
+  assert.equal(stripe.calls[0].params.amount, 27000);
+  assert.equal(stripe.calls[0].options.idempotencyKey, `refund-${lead}`);
+});
+
+test("a single-item order still refunds the whole payment, with no amount", async () => {
+  const { sqlite, db } = createDb();
+  const id = insertOrder(sqlite);
+  const stripe = fakeStripe();
+  await cancelDropshipOrder(db, stripe, id, { refund: true, now: NOW });
+  assert.equal("amount" in stripe.calls[0].params, false);
+});
+
+test("cancelling a whole cart order refunds each open line and skips shipped ones", async () => {
+  const { sqlite, db } = createDb();
+  const lead = insertOrder(sqlite, { checkout_id: "dsc_c2", stripe_payment_intent: "pi_c2", total_cents: 27000, tax_cents: 2000 });
+  const second = insertOrder(sqlite, { checkout_id: "dsc_c2", stripe_session_id: null, stripe_payment_intent: "pi_c2", amount_cents: 30000, total_cents: 32400, tax_cents: 2400 });
+  const shipped = insertOrder(sqlite, { checkout_id: "dsc_c2", stripe_session_id: null, stripe_payment_intent: "pi_c2", status: "shipped" });
+  const stripe = fakeStripe();
+  const result = await cancelDropshipCheckout(db, stripe, second, { refund: true, now: NOW });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.orders.map((order) => order.id), [lead, second]);
+  assert.deepEqual(result.skipped.map((order) => order.id), [shipped]);
+  assert.deepEqual(stripe.calls.map((call) => call.params.amount), [27000, 32400]);
+  assert.equal(getRow(sqlite, lead).status, "refunded");
+  assert.equal(getRow(sqlite, second).status, "refunded");
+  assert.equal(getRow(sqlite, shipped).status, "shipped");
 });

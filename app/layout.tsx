@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { fontVariables } from "@/lib/fonts";
 import "./globals.css";
+import { CartSprayOverlay } from "@/components/cart-spray";
 
 export const metadata: Metadata = {
   title: {
@@ -26,7 +27,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${fontVariables} antialiased`}>{children}</body>
+      <body className={`${fontVariables} antialiased`}>
+        {children}
+        <CartSprayOverlay />
+      </body>
     </html>
   );
 }
