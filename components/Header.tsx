@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { AccountControls } from './account-controls';
 
 export function Header() {
   return (
@@ -14,6 +15,7 @@ export function Header() {
           <Link href="/compare">Compare</Link>
           <Link href="/field-tests">Field Tests</Link>
         </nav>
+        <AccountControls />
       </div>
       <style jsx>{`
         .gs-site-header {
