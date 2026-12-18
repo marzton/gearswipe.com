@@ -115,10 +115,12 @@ test("a message needs Cloudflare's pass for the sender's own domain", () => {
   assert.equal(senderAuthenticated(h("mx.cloudflare.net; spf=pass smtp.mailfrom=data@petra.com"), from), false);
   assert.equal(senderAuthenticated(h("mx.cloudflare.net; spf=fail smtp.mailfrom=petra.com; dkim=pass header.d=petra.com"), from), true);
   assert.equal(senderAuthenticated(h("mx.cloudflare.net; dmarc=pass header.from=petra.com"), from), true);
+  // ARC results are not trusted, and only Cloudflare's exact authserv-id counts.
   assert.equal(
     senderAuthenticated(h("i=1; mx.cloudflare.net; dkim=pass header.d=petra.com", "ARC-Authentication-Results"), from),
-    true,
+    false,
   );
+  assert.equal(senderAuthenticated(h("attacker.cloudflare.net; dkim=pass header.d=petra.com"), from), false);
   // A pass for another domain doesn't authenticate petra.com.
   assert.equal(
     senderAuthenticated(h("mx.cloudflare.net; spf=fail smtp.mailfrom=petra.com; dkim=pass header.d=attacker.example"), from),

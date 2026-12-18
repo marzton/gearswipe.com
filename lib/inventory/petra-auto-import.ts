@@ -146,8 +146,8 @@ export function isAllowedPetraSender(from: string, allowList: string): boolean {
     .some((entry) => (entry.startsWith("@") ? domain === entry : address === entry));
 }
 
-/** Results that Cloudflare Email Routing records; only these are trusted. */
-const TRUSTED_AUTHSERV = /(^|\.)cloudflare\.net$/i;
+/** The authserv-id Cloudflare Email Routing writes; only its result is trusted. */
+const TRUSTED_AUTHSERV = "mx.cloudflare.net";
 
 /**
  * Whether Cloudflare's own authentication results vouch for the message's
@@ -174,17 +174,12 @@ export function senderAuthenticated(
   // The topmost results header is the one our own mail server added; any
   // lower one may come from the sender. Take the first, whoever it names,
   // and trust it only if it is Cloudflare's.
-  const trusted = headers.find((h) => {
-    const key = h.key.toLowerCase();
-    return key === "authentication-results" || key === "arc-authentication-results";
-  });
+  // ARC headers are not read: Cloudflare documents its result in the first
+  // Authentication-Results field only.
+  const trusted = headers.find((h) => h.key.toLowerCase() === "authentication-results");
   if (!trusted) return false;
-  {
-    // ARC results start with "i=N;" before the authserv-id.
-    const parts = trusted.value.split(";").map((p) => p.trim());
-    const authserv = (/^i=\d+$/i.test(parts[0] ?? "") ? parts[1] : parts[0]) ?? "";
-    if (!TRUSTED_AUTHSERV.test(authserv.split(/\s+/)[0] ?? "")) return false;
-  }
+  const authserv = (trusted.value.split(";")[0] ?? "").trim().split(/\s+/)[0] ?? "";
+  if (authserv.toLowerCase() !== TRUSTED_AUTHSERV) return false;
   const sameDomain = (value: string | undefined) => {
     if (!value) return false;
     const d = bareAddress(value).replace(/^.*@/, "").toLowerCase();

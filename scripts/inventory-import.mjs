@@ -37,6 +37,7 @@ import {
   parsePetraFeed,
 } from "../lib/inventory/petra.ts";
 import { createLocalInventoryDb } from "../lib/inventory/store.ts";
+import { generatedStampToEpochMs } from "../lib/inventory/petra-stock-refresh.ts";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -70,6 +71,13 @@ try {
     // The Petra dealer feed is Windows-1252 encoded.
     const text = new TextDecoder("windows-1252").decode(readFileSync(file));
     const feed = parsePetraFeed(text, feedRef);
+    // The stock check time is when Petra made the file, not when it is
+    // imported, so an import can never extend checkout past the file's own
+    // 7-day window. --now is only for a file whose stamp can't be read.
+    const stampMs = generatedStampToEpochMs(feed.generatedStamp);
+    if (stampMs && args.now && Number.parseInt(args.now, 10) !== stampMs) {
+      console.error(`Ignoring --now: the file says it was generated at ${new Date(stampMs).toISOString()}.`);
+    }
     const run = await importFeed(store, {
       sourceProvider: PETRA_PROVIDER,
       sourceRef: feedRef,
@@ -77,7 +85,7 @@ try {
       licenseAttribution: PETRA_LICENSE_ATTRIBUTION,
       normalizationVersion: PETRA_NORMALIZATION_VERSION,
       confidence: PETRA_CONFIDENCE,
-      now,
+      now: stampMs ?? now,
     });
     console.log(JSON.stringify({ feedGeneratedStamp: feed.generatedStamp, run }, null, 2));
   } else if (command === "approve") {
