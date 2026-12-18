@@ -100,6 +100,9 @@ export default function AdminDashboard() {
                   <Link href="/admin/orders" className="gs-admin-link">
                     Orders →
                   </Link>
+                  <Link href="/admin/stripe" className="gs-admin-link">
+                    Stripe →
+                  </Link>
                   <Link href="/admin/field-tests" className="gs-admin-link">
                     Field Tests →
                   </Link>
