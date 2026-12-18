@@ -120,3 +120,10 @@ test("logout ends the Access session on gearswipe.com and returns to the page", 
     "https://gearswipe-preview.goldshore.workers.dev/compare",
   );
 });
+
+test("logout also expires chunked Auth.js session cookies", () => {
+  const cookies = clearSessionCookies(true, "__Secure-authjs.session-token.6=x; other=1");
+  assert.ok(cookies.some((c) => c.startsWith("__Secure-authjs.session-token.0=;")));
+  assert.ok(cookies.some((c) => c.startsWith("__Secure-authjs.session-token.6=;")));
+  assert.ok(!cookies.some((c) => c.startsWith("other=")));
+});

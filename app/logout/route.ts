@@ -13,7 +13,7 @@ function logout(request: Request): Response {
   const url = new URL(request.url);
   const location = logoutRedirectUrl(url.origin, url.hostname, url.searchParams.get("return"));
   const headers = new Headers({ location, "cache-control": "no-store" });
-  for (const cookie of clearSessionCookies(url.protocol === "https:")) headers.append("set-cookie", cookie);
+  for (const cookie of clearSessionCookies(url.protocol === "https:", request.headers.get("cookie"))) headers.append("set-cookie", cookie);
   return new Response(null, { status: 303, headers });
 }
 

@@ -162,8 +162,19 @@ export function operatorSsoAvailableOn(hostname: string): boolean {
 }
 
 /** Set-Cookie values that expire every sign-in cookie this site can see. */
-export function clearSessionCookies(secure: boolean): string[] {
-  const names = [ACCESS_COOKIE, ...AUTHJS_COOKIES];
+export function clearSessionCookies(secure: boolean, cookieHeader?: string | null): string[] {
+  // Auth.js splits a large session into "<name>.0", "<name>.1", ... cookies.
+  // Expire every chunk the browser sent, plus the first few in case none came.
+  const sessionNames = AUTHJS_COOKIES.filter((name) => name.endsWith("session-token"));
+  const chunks = new Set<string>();
+  for (const name of sessionNames) {
+    for (let i = 0; i < 4; i += 1) chunks.add(`${name}.${i}`);
+  }
+  for (const part of (cookieHeader ?? "").split(";")) {
+    const name = part.split("=")[0]?.trim();
+    if (name && sessionNames.some((base) => name.startsWith(`${base}.`))) chunks.add(name);
+  }
+  const names = [ACCESS_COOKIE, ...AUTHJS_COOKIES, ...chunks];
   return names.map((name) => {
     const needsSecure = secure || name.startsWith("__Secure-") || name.startsWith("__Host-");
     return `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${needsSecure ? "; Secure" : ""}`;
