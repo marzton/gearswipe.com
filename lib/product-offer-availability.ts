@@ -1,0 +1,54 @@
+import { DROPSHIP_STOCK_MAX_AGE_DAYS, findDropshipProduct } from "./dropship-checkout.ts";
+import { countAvailableKeysForCheckout, reservationCutoff, type D1Like } from "./license-pool.ts";
+import { isStripeCheckoutProductId, type StoreProduct } from "./store-catalog.ts";
+import { CHECKOUT_RESERVATION_TTL_MINUTES } from "./stripe-checkout.ts";
+
+export type OfferAvailability = "InStock" | "OutOfStock";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a product page may tell Google the item can be bought right now,
+ * using the same rules checkout enforces, so the page's Product markup never
+ * says InStock for a purchase checkout would refuse:
+ *
+ * - license-key products (Stripe checkout): InStock only while an unreserved
+ *   key remains, the same count as /api/store/availability and
+ *   createCheckoutSessionForProduct;
+ * - dropship products: InStock only while the record still passes the
+ *   dropship gates and its supplier stock check is within
+ *   DROPSHIP_STOCK_MAX_AGE_DAYS, otherwise checkout fails with
+ *   stock_check_stale.
+ *
+ * Returns null when availability can't be verified (no database, a failed
+ * lookup, or a product whose purchase is not a checkout here, such as the
+ * email-form "buy" items); the page then emits no Offer at all.
+ */
+export async function resolveOfferAvailability(
+  db: D1Like | undefined,
+  product: Pick<StoreProduct, "id" | "actionType">,
+  now: number = Date.now(),
+): Promise<OfferAvailability | null> {
+  if (!db) return null;
+  try {
+    if (product.actionType === "dropship") {
+      const record = await findDropshipProduct(db, product.id);
+      if (!record) return "OutOfStock";
+      return now - record.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS
+        ? "OutOfStock"
+        : "InStock";
+    }
+    if (product.actionType === "buy" && isStripeCheckoutProductId(product.id)) {
+      const count = await countAvailableKeysForCheckout(
+        db,
+        product.id,
+        reservationCutoff(CHECKOUT_RESERVATION_TTL_MINUTES, new Date(now)),
+      );
+      return count > 0 ? "InStock" : "OutOfStock";
+    }
+    return null;
+  } catch (error) {
+    console.error("Offer availability lookup failed; omitting the Offer.", error);
+    return null;
+  }
+}

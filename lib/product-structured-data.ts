@@ -1,4 +1,5 @@
 import { SITE_URL } from "./sitemap-entries.ts";
+import type { OfferAvailability } from "./product-offer-availability.ts";
 import type { StoreProduct } from "./store-catalog.ts";
 
 /**
@@ -10,9 +11,12 @@ import type { StoreProduct } from "./store-catalog.ts";
  * share the site-wide title and carry no product data at all.
  *
  * Only facts the page already shows are emitted. An Offer is added only for
- * products sold on GearSwipe itself ("buy" and "dropship"), with a price;
- * quote-only products and products sold elsewhere get no Offer, so the
- * markup never advertises a price GearSwipe does not charge.
+ * products sold on GearSwipe itself ("buy" and "dropship"), with a price,
+ * and only when checkout availability was verified
+ * (lib/product-offer-availability.ts); its availability is then InStock or
+ * OutOfStock exactly as checkout would decide. Quote-only products, products
+ * sold elsewhere and unverified products get no Offer, so the markup never
+ * advertises a price or stock GearSwipe does not stand behind.
  */
 
 export const PRODUCT_DESCRIPTION_MAX = 160;
@@ -48,7 +52,10 @@ export function productIsSoldHere(product: Pick<StoreProduct, "actionType" | "pr
 
 export type ProductJsonLd = Record<string, unknown>;
 
-export function productJsonLd(product: StoreProduct): ProductJsonLd {
+export function productJsonLd(
+  product: StoreProduct,
+  availability: OfferAvailability | null = null,
+): ProductJsonLd {
   const url = productPageUrl(product);
   const data: ProductJsonLd = {
     "@context": "https://schema.org",
@@ -62,16 +69,13 @@ export function productJsonLd(product: StoreProduct): ProductJsonLd {
   const description = product.description.replace(/\s+/g, " ").trim();
   if (description) data.description = description;
   if (product.imageUrl) data.image = [absoluteUrl(product.imageUrl)];
-  if (productIsSoldHere(product)) {
+  if (availability && productIsSoldHere(product)) {
     data.offers = {
       "@type": "Offer",
       url,
       priceCurrency: "USD",
       price: ((product.priceCents as number) / 100).toFixed(2),
-      // Listed inventory only reaches the page with stock on hand
-      // (lib/shop-catalog.ts gates), and static "buy" products are
-      // delivered digitally.
-      availability: "https://schema.org/InStock",
+      availability: `https://schema.org/${availability}`,
     };
   }
   return data;

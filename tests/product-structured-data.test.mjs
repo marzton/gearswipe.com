@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+
+import { DROPSHIP_STOCK_MAX_AGE_DAYS } from "../lib/dropship-checkout.ts";
+import { createOrder, insertLicenseKeys } from "../lib/license-pool.ts";
+import { resolveOfferAvailability } from "../lib/product-offer-availability.ts";
 
 import {
   PRODUCT_DESCRIPTION_MAX,
@@ -23,9 +29,9 @@ const listedRow = {
   source_url: "http://petraimages.com.s3.amazonaws.com/example.jpg",
 };
 
-test("a dropship product gets Product markup with an in-stock USD offer", () => {
+test("a dropship product gets Product markup with a USD offer at its verified availability", () => {
   const product = listedRowToStoreProduct(listedRow, { dropshipCheckout: true });
-  const data = productJsonLd(product);
+  const data = productJsonLd(product, "InStock");
 
   assert.equal(data["@type"], "Product");
   assert.equal(data.name, listedRow.gs_title);
@@ -39,13 +45,23 @@ test("a dropship product gets Product markup with an in-stock USD offer", () => 
     price: "530.00",
     availability: "https://schema.org/InStock",
   });
+  assert.equal(
+    productJsonLd(product, "OutOfStock").offers.availability,
+    "https://schema.org/OutOfStock",
+  );
+});
+
+test("no offer is emitted when availability is unverified", () => {
+  const product = listedRowToStoreProduct(listedRow, { dropshipCheckout: true });
+  assert.equal("offers" in productJsonLd(product), false);
+  assert.equal("offers" in productJsonLd(product, null), false);
 });
 
 test("a listed product that is not yet sold here gets no offer", () => {
   const product = listedRowToStoreProduct(listedRow, { dropshipCheckout: false });
   assert.equal(product.actionType, "external");
   assert.equal(productIsSoldHere(product), false);
-  assert.equal("offers" in productJsonLd(product), false);
+  assert.equal("offers" in productJsonLd(product, "InStock"), false);
 });
 
 test("a product sold on another site gets no offer", () => {
@@ -53,13 +69,13 @@ test("a product sold on another site gets no offer", () => {
     { ...listedRow, external_purchase_url: "https://www.amazon.com/dp/B000000000" },
     { dropshipCheckout: true },
   );
-  assert.equal("offers" in productJsonLd(product), false);
+  assert.equal("offers" in productJsonLd(product, "InStock"), false);
 });
 
 test("quote-only products get no offer", () => {
   const quote = storeProducts.find((product) => product.actionType === "quote");
   assert.ok(quote, "the static catalog has a quote product");
-  assert.equal("offers" in productJsonLd(quote), false);
+  assert.equal("offers" in productJsonLd(quote, "InStock"), false);
 });
 
 test("product page URLs encode the id", () => {
@@ -79,7 +95,119 @@ test("serialized markup cannot close its script element", () => {
     { ...listedRow, gs_description: "</script><script>alert(1)</script>" },
     { dropshipCheckout: true },
   );
-  const json = serializeJsonLd(productJsonLd(product));
+  const json = serializeJsonLd(productJsonLd(product, "InStock"));
   assert.equal(json.includes("<"), false);
   assert.equal(JSON.parse(json).description, "</script><script>alert(1)</script>");
+});
+
+const availabilityMigrations = [
+  "0010_stripe_checkout.sql",
+  "0011_inventory_manager.sql",
+  "0012_inventory_external_purchase_url.sql",
+].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+
+function createDb() {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const sql of availabilityMigrations) sqlite.exec(sql);
+  const db = {
+    prepare(sql) {
+      let params = [];
+      const statement = {
+        bind(...values) {
+          params = values;
+          return statement;
+        },
+        async run() {
+          const result = sqlite.prepare(sql).run(...params);
+          return { meta: { changes: Number(result.changes) } };
+        },
+        async first() {
+          return sqlite.prepare(sql).get(...params) ?? null;
+        },
+        async all() {
+          return { results: sqlite.prepare(sql).all(...params) };
+        },
+      };
+      return statement;
+    },
+  };
+  return { sqlite, db };
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function insertListed(sqlite, gsId, availabilityCheckedAt, overrides = {}) {
+  const row = {
+    gs_id: gsId,
+    source_provider: "petra",
+    source_id: `SKU-${gsId}`,
+    source_title: "Source title",
+    source_evidence_ref: "feed:2026-12-10",
+    source_payload_hash: "sha256:x",
+    source_license_attribution: "Petra feed",
+    retrieved_at: availabilityCheckedAt,
+    normalization_version: "1",
+    confidence: "high",
+    dealer_cost_cents: 10000,
+    map_cents: 20000,
+    qty_on_hand: 2,
+    availability_checked_at: availabilityCheckedAt,
+    dropship_eligible: "confirmed",
+    gs_title: "Listed product",
+    gs_description: "Approved copy.",
+    category: "Car audio",
+    approved_selling_price_cents: 25000,
+    state: "listed",
+    state_changed_at: availabilityCheckedAt,
+    external_purchase_url: null,
+    ...overrides,
+  };
+  const columns = Object.keys(row);
+  sqlite
+    .prepare(
+      `INSERT INTO inventory_records (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+    )
+    .run(...columns.map((c) => row[c]));
+}
+
+test("a dropship product is in stock only while its stock check is fresh", async () => {
+  const { sqlite, db } = createDb();
+  const now = Date.UTC(2026, 11, 18, 14, 0, 0);
+  insertListed(sqlite, "inv_fresh", now - DAY);
+  insertListed(sqlite, "inv_stale", now - (DROPSHIP_STOCK_MAX_AGE_DAYS + 1) * DAY);
+  insertListed(sqlite, "inv_empty", now - DAY, { qty_on_hand: 0 });
+
+  const check = (id) => resolveOfferAvailability(db, { id, actionType: "dropship" }, now);
+  assert.equal(await check("inv_fresh"), "InStock");
+  assert.equal(await check("inv_stale"), "OutOfStock");
+  assert.equal(await check("inv_empty"), "OutOfStock");
+  assert.equal(await check("inv_missing"), "OutOfStock");
+});
+
+test("a license-key product is in stock only while an unreserved key remains", async () => {
+  const { db } = createDb();
+  const key = { id: "windows-11-pro-key", actionType: "buy" };
+  assert.equal(await resolveOfferAvailability(db, key), "OutOfStock");
+
+  await insertLicenseKeys(db, key.id, ["KEY-ONE"]);
+  assert.equal(await resolveOfferAvailability(db, key), "InStock");
+
+  await createOrder(db, { productId: key.id, amountCents: 549 });
+  assert.equal(await resolveOfferAvailability(db, key), "OutOfStock");
+});
+
+test("availability is unverified without a database, on errors, and for email-form items", async () => {
+  const { db } = createDb();
+  assert.equal(
+    await resolveOfferAvailability(undefined, { id: "windows-11-pro-key", actionType: "buy" }),
+    null,
+  );
+  assert.equal(await resolveOfferAvailability(db, { id: "yubikey-5-nfc", actionType: "buy" }), null);
+  assert.equal(await resolveOfferAvailability(db, { id: "custom-pc-build", actionType: "quote" }), null);
+
+  const broken = { prepare() { throw new Error("no such table"); } };
+  assert.equal(
+    await resolveOfferAvailability(broken, { id: "windows-11-pro-key", actionType: "buy" }),
+    null,
+  );
 });

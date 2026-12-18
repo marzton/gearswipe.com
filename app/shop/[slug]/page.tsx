@@ -6,6 +6,7 @@ import { StickyBuyBar } from "../../../components/sticky-buy-bar";
 import { DropshipCheckoutProvider } from "../../../components/use-dropship-checkout";
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
+import { resolveOfferAvailability } from "../../../lib/product-offer-availability";
 import { findShopProduct } from "../../../lib/shop-catalog";
 import {
   productJsonLd,
@@ -58,15 +59,17 @@ const BUY_ACTION_ID = "buy-box-action";
  */
 export default async function ShopProductPage({ params }: ShopProductParams) {
   const { slug } = await params;
-  const product = await findShopProduct(getRuntimeEnv()?.DB as unknown as D1Like | undefined, slug);
+  const db = getRuntimeEnv()?.DB as unknown as D1Like | undefined;
+  const product = await findShopProduct(db, slug);
   if (!product) notFound();
+  const offerAvailability = await resolveOfferAvailability(db, product);
 
   return (
     <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
       <script
         type="application/ld+json"
         // Escaped by serializeJsonLd so catalog text cannot end the element.
-        dangerouslySetInnerHTML={{ __html: serializeJsonLd(productJsonLd(product)) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(productJsonLd(product, offerAvailability)) }}
       />
       <SiteHeader />
       <DropshipCheckoutProvider productId={product.id}>
