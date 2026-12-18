@@ -64,6 +64,11 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
   if (!product) notFound();
   const offerAvailability = await resolveOfferAvailability(db, product);
 
+  const related = storeProducts
+    .filter((candidate) => candidate.id !== product.id)
+    .sort((a, b) => Number(b.category === product.category) - Number(a.category === product.category))
+    .slice(0, 4);
+
   return (
     <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
       <script

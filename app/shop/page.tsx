@@ -11,6 +11,12 @@ import { SiteFooter } from "../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Shop surfaces rebuilt on the vercel/shop framework (MIT): the sticky
+ * Nav, Page/Container/Sections layout primitives, the ProductsGrid and
+ * ProductCard structure, and the framework footer. Catalog data, the
+ * Medusa preview gate, and the mail forms are unchanged.
+ */
 export default async function ShopPage({ searchParams }: {
   searchParams: Promise<{ page?: string | string[] }>;
 }) {
