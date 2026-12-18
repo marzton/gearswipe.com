@@ -95,10 +95,9 @@ export function AdminPetraRefresh() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <input
+        <input aria-label="Petra product list CSV file"
           type="file"
           accept=".csv,text/csv"
-          aria-label="Petra product list (prodlist.csv)"
           disabled={busy}
           onChange={(event) => {
             const next = event.target.files?.[0] ?? null;
