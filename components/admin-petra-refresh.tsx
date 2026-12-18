@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 type PlanSummary = {
   file: string;
@@ -46,18 +46,24 @@ export function AdminPetraRefresh() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<PlanSummary | null>(null);
+  // The file the shown plan was made from. Apply always sends this file, and
+  // a response for a file that is no longer selected is discarded, so what is
+  // applied is always what was shown.
+  const [planFile, setPlanFile] = useState<File | null>(null);
+  const selected = useRef<File | null>(null);
   const [result, setResult] = useState<{
     applied: string[];
     skipped: string[];
   } | null>(null);
 
   async function send(action: "plan" | "apply") {
-    if (!file) return;
+    const target = action === "apply" ? planFile : file;
+    if (!target || target !== selected.current) return;
     setBusy(true);
     setError(null);
     try {
       const body = new FormData();
-      body.set("file", file);
+      body.set("file", target);
       body.set("action", action);
       const response = await fetch("/api/admin/inventory/petra-refresh", {
         method: "POST",
@@ -66,11 +72,13 @@ export function AdminPetraRefresh() {
       const data = (await response
         .json()
         .catch(() => null)) as ApiResponse | null;
+      if (target !== selected.current) return;
       if (!response.ok || !data?.ok || !data.plan) {
         setError(data?.error ?? `Request failed (${response.status}).`);
         return;
       }
       setPlan(data.plan);
+      setPlanFile(target);
       if (action === "apply") {
         setResult({ applied: data.applied ?? [], skipped: data.skipped ?? [] });
         router.refresh();
@@ -90,9 +98,13 @@ export function AdminPetraRefresh() {
         <input
           type="file"
           accept=".csv,text/csv"
+          disabled={busy}
           onChange={(event) => {
-            setFile(event.target.files?.[0] ?? null);
+            const next = event.target.files?.[0] ?? null;
+            selected.current = next;
+            setFile(next);
             setPlan(null);
+            setPlanFile(null);
             setResult(null);
             setError(null);
           }}
@@ -151,7 +163,7 @@ export function AdminPetraRefresh() {
             <button
               type="button"
               className={buttonClass}
-              disabled={busy}
+              disabled={busy || !planFile || planFile !== file}
               onClick={() => send("apply")}
             >
               Apply {plan.refresh.length} stock updates

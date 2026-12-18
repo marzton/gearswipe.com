@@ -20,11 +20,12 @@
  * Used by scripts/petra-stock-refresh.mjs (prints SQL for review) and by
  * the /admin/stock page (plans, then applies on the operator's click).
  */
+import { DROPSHIP_STOCK_MAX_AGE_DAYS } from "../dropship-checkout.ts";
 import { PETRA_NORMALIZATION_VERSION } from "./petra.ts";
 import type { NormalizedSourceRow } from "./types.ts";
 
-/** Same limit checkout enforces (lib/dropship-checkout.ts). */
-export const STOCK_CHECK_MAX_AGE_DAYS = 7;
+/** The limit checkout enforces, shared so the two can't drift. */
+export const STOCK_CHECK_MAX_AGE_DAYS = DROPSHIP_STOCK_MAX_AGE_DAYS;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type ListedRecord = {
@@ -39,13 +40,18 @@ export type ListedRecord = {
   availability_checked_at: number | null;
   source_payload_hash: string;
   source_missing_since: number | null;
+  /** created_at of the newest pending import proposal for this record. */
+  newest_pending_proposal_at: number | null;
 };
 
 /** The export the plan needs; every column feeds a guard. */
 export const LISTED_FOR_REFRESH_SQL =
   "SELECT gs_id, source_provider, source_id, qty_on_hand, po_eta_date, " +
   "dealer_cost_cents, map_cents, approved_selling_price_cents, " +
-  "availability_checked_at, source_payload_hash, source_missing_since " +
+  "availability_checked_at, source_payload_hash, source_missing_since, " +
+  "(SELECT MAX(p.created_at) FROM inventory_diff_proposals p " +
+  "WHERE p.gs_id = inventory_records.gs_id AND p.status = 'pending') " +
+  "AS newest_pending_proposal_at " +
   "FROM inventory_records WHERE state = 'listed'";
 
 export function loadListed(raw: unknown): ListedRecord[] {
@@ -73,6 +79,12 @@ export function loadListed(raw: unknown): ListedRecord[] {
   if (unmarked.length > 0) {
     throw new Error(
       `${unmarked.length} listed row(s) have no source_missing_since column; re-export with that column`,
+    );
+  }
+  const unproposed = petra.filter((r) => !("newest_pending_proposal_at" in r));
+  if (unproposed.length > 0) {
+    throw new Error(
+      `${unproposed.length} listed row(s) have no newest_pending_proposal_at column; re-export with LISTED_FOR_REFRESH_SQL`,
     );
   }
   const unhashed = petra.filter((r) => !r.source_payload_hash);
@@ -250,6 +262,20 @@ export function planStockRefresh(
       });
       continue;
     }
+    // A later import parked a cost or stock change for review on this record
+    // (importer.ts leaves the stock check alone when it does). Renewing the
+    // stock check from this file would sell on superseded data.
+    if (
+      record.newest_pending_proposal_at != null &&
+      Number(record.newest_pending_proposal_at) >= now
+    ) {
+      held.push({
+        record,
+        reason:
+          "an import as new as this file left a change waiting for review",
+      });
+      continue;
+    }
     const price = record.approved_selling_price_cents;
     const cost = row.dealerCostCents;
     if (cost === null || !Number.isFinite(cost) || cost <= 0) {
@@ -383,7 +409,8 @@ export function stockFreshness(
   const oldest = Math.min(...(checks as number[]));
   const expiresAt = oldest + STOCK_CHECK_MAX_AGE_DAYS * DAY_MS;
   const level =
-    nowMs >= expiresAt
+    // Checkout refuses only once the age is greater than the limit.
+    nowMs > expiresAt
       ? "expired"
       : expiresAt - nowMs <= warnDays * DAY_MS
         ? "soon"

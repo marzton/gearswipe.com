@@ -34,6 +34,7 @@ function listedFor(sku, overrides = {}) {
     source_provider: "petra",
     source_payload_hash: `stored-hash-${sku}`,
     source_missing_since: null,
+    newest_pending_proposal_at: null,
     source_id: sku,
     qty_on_hand: 1,
     po_eta_date: null,
@@ -112,7 +113,9 @@ test("freshness reports ok, soon and expired against the 7-day limit", () => {
   ];
   assert.equal(stockFreshness(rows, checked + 2 * DAY).level, "ok");
   assert.equal(stockFreshness(rows, checked + 5 * DAY + 1).level, "soon");
-  const expired = stockFreshness(rows, checked + 7 * DAY);
+  // Same boundary as checkout: still sellable at exactly 7 days, refused after.
+  assert.equal(stockFreshness(rows, checked + 7 * DAY).level, "soon");
+  const expired = stockFreshness(rows, checked + 7 * DAY + 1);
   assert.equal(expired.level, "expired");
   assert.equal(expired.expiresAt, checked + 7 * DAY);
   assert.equal(stockFreshness([], checked).level, "none");

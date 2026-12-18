@@ -32,6 +32,7 @@ function listedFor(sku, overrides = {}) {
     source_provider: "petra",
     source_payload_hash: `stored-hash-${sku}`,
     source_missing_since: null,
+    newest_pending_proposal_at: null,
     source_id: sku,
     qty_on_hand: row.qtyOnHand,
     po_eta_date: row.poEtaDate,
@@ -153,6 +154,8 @@ test("reads listed rows from a D1 response or a plain array, and rejects a bad c
   assert.throws(() => loadListed([unhashed]), /source_payload_hash/);
   const { source_missing_since: _missing, ...unmarked } = rows[0];
   assert.throws(() => loadListed([unmarked]), /source_missing_since/);
+  const { newest_pending_proposal_at: _proposal, ...unproposed } = rows[0];
+  assert.throws(() => loadListed([unproposed]), /newest_pending_proposal_at/);
   assert.deepEqual(
     loadListed([...rows, { ...rows[0], source_provider: "dh" }]),
     rows,
@@ -164,6 +167,14 @@ test("holds an item whose stored stock check is as new as the file", () => {
   const { updates, held } = planStockRefresh(FEED.rows, [record], NOW);
   assert.equal(updates.length, 0);
   assert.match(held[0].reason, /already stored/);
+});
+
+test("holds an item with a pending change from an import as new as the file", () => {
+  const newer = listedFor("PIOTSA2000LB", { newest_pending_proposal_at: NOW + 1000 });
+  const older = listedFor("HBSF20G5SIOT", { newest_pending_proposal_at: NOW - 1000 });
+  const { updates, held } = planStockRefresh(FEED.rows, [newer, older], NOW);
+  assert.deepEqual(updates.map((u) => u.record.source_id), ["HBSF20G5SIOT"]);
+  assert.match(held[0].reason, /waiting for review/);
 });
 
 test("the new check time comes from Petra's Generated stamp, read as New York time", async () => {
