@@ -83,7 +83,7 @@ export function StickyBuyBar({
     );
   } else if (actionType === "quote") {
     action = (
-      <Link href="/shop#contact" className={buttonClass}>
+      <Link href="/contact" className={buttonClass}>
         {actionLabel}
       </Link>
     );
