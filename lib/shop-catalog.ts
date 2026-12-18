@@ -1,4 +1,5 @@
-import { isDropshipCheckoutEnabled } from "./dropship-checkout.ts";
+import { countHeldDropshipUnitsByProduct, hasFreshDropshipStockCheck, isDropshipCheckoutEnabled } from "./dropship-checkout.ts";
+import { getStripeEnv, isLiveSecretKey, isStripeCheckoutConfigured, isStripeLiveModeEnabled, type StripeEnv } from "./stripe-checkout.ts";
 import { inventoryImagePath } from "./inventory-images.ts";
 import type { D1Like } from "./license-pool.ts";
 import { storeProducts, type StoreProduct } from "./store-catalog.ts";
@@ -19,14 +20,15 @@ import { storeProducts, type StoreProduct } from "./store-catalog.ts";
  * external-purchase products. Without one they show "Not yet available",
  * unless DROPSHIP_CHECKOUT_ENABLED is "1": then they sell through the
  * dropship Stripe Checkout (lib/dropship-checkout.ts), which re-checks
- * every gate server side. Neither kind is ever carted.
+ * every gate server side. Only a verified dropship item can be added to the cart.
  *
  * Any database problem (no binding, tables not migrated yet) falls back to
  * the static catalog, so /shop never goes down because of this lookup.
  */
 
 export const LISTED_INVENTORY_SQL = `SELECT gs_id, gs_title, source_title, gs_description, category,
-       approved_selling_price_cents, external_purchase_url, source_url
+       approved_selling_price_cents, external_purchase_url, source_url,
+       qty_on_hand, availability_checked_at
   FROM inventory_records
  WHERE state = 'listed'
    AND dropship_eligible = 'confirmed'
@@ -69,9 +71,17 @@ function isAmazonHost(url: string): boolean {
   return host === "amazon.com" || host.endsWith(".amazon.com");
 }
 
+type ListedInventoryWithStock = ListedInventoryRow & {
+  qty_on_hand: number;
+  availability_checked_at: number;
+};
+
 export type ListedProductOptions = {
   /** DROPSHIP_CHECKOUT_ENABLED: items with no external link sell through GearSwipe checkout. */
   dropshipCheckout?: boolean;
+  now?: number;
+  stripeEnv?: StripeEnv;
+  liveModeEnabled?: boolean;
 };
 
 export function listedRowToStoreProduct(
@@ -106,11 +116,34 @@ export async function loadListedInventoryProducts(
 ): Promise<StoreProduct[]> {
   if (!db) return [];
   try {
-    const { results } = await db.prepare(LISTED_INVENTORY_SQL).all<ListedInventoryRow>();
+    const { results } = await db.prepare(LISTED_INVENTORY_SQL).all<ListedInventoryWithStock>();
     const staticIds = new Set(storeProducts.map((product) => product.id));
-    return results
-      .filter((row) => !staticIds.has(row.gs_id))
-      .map((row) => listedRowToStoreProduct(row, options));
+    const listed = results.filter(row => !staticIds.has(row.gs_id));
+    const now = options.now ?? Date.now();
+    const stripeEnv = options.stripeEnv ?? getStripeEnv();
+    let holds: ReadonlyMap<string, number> | undefined;
+    // This is a readiness check, not a reservation or a provider request.
+    if (options.dropshipCheckout && listed.some(row => !row.external_purchase_url?.trim()) &&
+        isStripeCheckoutConfigured(stripeEnv, options.liveModeEnabled ?? isStripeLiveModeEnabled()) &&
+        stripeEnv.STRIPE_WEBHOOK_SECRET?.trim()) {
+      try {
+        holds = await countHeldDropshipUnitsByProduct(db, {
+          now, livemode: isLiveSecretKey(stripeEnv.STRIPE_SECRET_KEY),
+        });
+      } catch {
+        console.error("Dropship checkout readiness lookup failed; purchase controls unavailable.");
+      }
+    }
+    return listed.map(row => {
+      const product = listedRowToStoreProduct(row, options);
+      if (product.actionType !== "dropship") return product;
+      return {
+        ...product,
+        checkoutAvailable: Boolean(holds && !row.external_purchase_url?.trim() &&
+          hasFreshDropshipStockCheck(row.availability_checked_at, now) &&
+          row.qty_on_hand > (holds.get(row.gs_id) ?? 0)),
+      };
+    });
   } catch (error) {
     console.error("Listed inventory lookup failed; showing the static catalog only.", error);
     return [];

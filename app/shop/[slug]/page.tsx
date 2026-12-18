@@ -160,7 +160,13 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
                     </span>
                   )
                 ) : product.actionType === "dropship" ? (
-                  <DropshipBuyButton productId={product.id} label={product.actionLabel} />
+                  product.checkoutAvailable === true ? (
+                    <DropshipBuyButton productId={product.id} label={product.actionLabel} />
+                  ) : (
+                    <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-[#7a7a74]">
+                      Not available to buy right now
+                    </span>
+                  )
                 ) : product.actionType === "quote" ? (
                   <Link
                     href="/shop#contact"
@@ -173,22 +179,24 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
                     href="/shop"
                     className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
                   >
-                    {product.actionLabel} — in the shop
+                    View in shop
                   </Link>
                 )}
               </div>
             </div>
           </section>
         </div>
-        <StickyBuyBar
-          targetId={BUY_ACTION_ID}
-          productId={product.id}
-          name={product.name}
-          priceLabel={product.priceLabel}
-          actionLabel={product.actionLabel}
-          actionType={product.actionType}
-          externalPurchaseUrl={product.externalPurchaseUrl}
-        />
+        {(product.actionType !== "dropship" || product.checkoutAvailable === true) && (
+          <StickyBuyBar
+            targetId={BUY_ACTION_ID}
+            productId={product.id}
+            name={product.name}
+            priceLabel={product.priceLabel}
+            actionLabel={product.actionLabel}
+            actionType={product.actionType}
+            externalPurchaseUrl={product.externalPurchaseUrl}
+          />
+        )}
       </DropshipCartProvider>
       <SiteFooter />
     </main>

@@ -147,8 +147,8 @@ function createDb() {
 
 const DAY = 24 * 60 * 60 * 1000;
 // Placeholder key shapes only; no request ever reaches Stripe in these tests.
-const TEST_STRIPE = { stripeEnv: { STRIPE_SECRET_KEY: "sk_test_placeholder" }, liveModeEnabled: false };
-const LIVE_STRIPE = { stripeEnv: { STRIPE_SECRET_KEY: "sk_live_placeholder" }, liveModeEnabled: true };
+const TEST_STRIPE = { stripeEnv: { STRIPE_SECRET_KEY: "sk_test_placeholder", STRIPE_WEBHOOK_SECRET: "whsec_fixture" }, liveModeEnabled: false };
+const LIVE_STRIPE = { stripeEnv: { STRIPE_SECRET_KEY: "sk_live_placeholder", STRIPE_WEBHOOK_SECRET: "whsec_fixture" }, liveModeEnabled: true };
 
 function insertListed(sqlite, gsId, availabilityCheckedAt, overrides = {}) {
   const row = {

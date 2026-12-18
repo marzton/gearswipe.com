@@ -51,6 +51,15 @@ or a checked-in product card. An agent may prepare a draft; it must not publish
 a listing or turn on checkout without authorization. Keep interest-only drafts
 non-purchasable.
 
+Do not show a fake, dead, or merely decorative action as a working control.
+A visible action must have a working route or handler and an available
+backend capability. Explain unavailable, failed, or unauthorized states
+without a misleading button or link; verify those states before release.
+Do not hard-code mutable inventory, prices, products, editorial content,
+or campaign settings in storefront templates. Seed or demo fixtures belong
+in tests or isolated preview. Shared validation, business rules, and UI
+labels may stay in code.
+
 ## Object-first model
 
 Prefer entities + relationships over rigid category trees.
