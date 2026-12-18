@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
+import { StickyBuyBar } from "../../../components/sticky-buy-bar";
+import { DropshipCheckoutProvider } from "../../../components/use-dropship-checkout";
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
 import { findShopProduct } from "../../../lib/shop-catalog";
@@ -43,6 +45,8 @@ export async function generateMetadata({ params }: ShopProductParams): Promise<M
     },
   };
 }
+const BUY_BOX_ID = "buy-box";
+const BUY_ACTION_ID = "buy-box-action";
 
 /**
  * Shared object page for the public store catalog, rendered from catalog
@@ -65,102 +69,118 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(productJsonLd(product)) }}
       />
       <SiteHeader />
-      <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <div className="flex justify-end py-4">
-          <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
-            Back to shop
-          </Link>
-        </div>
-
-        <section className="py-8">
-          <div className="flex items-center gap-3">
-            <span className="border border-[#deded7] bg-white px-2 py-1 text-[11px] uppercase tracking-[0.28em] text-[#5f5f59]">
-              {product.category}
-            </span>
-            <span className="text-[11px] uppercase tracking-[0.28em] text-[#7a7a74]">
-              {product.badge}
-            </span>
+      <DropshipCheckoutProvider productId={product.id}>
+        <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex justify-end py-4">
+            <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
+              Back to shop
+            </Link>
           </div>
 
-          <h1 className="mt-4 text-4xl font-semibold tracking-[-0.05em]">{product.name}</h1>
-          <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
-            {product.description}
-          </p>
-
-          {product.imageUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={product.imageUrl}
-              alt={product.name}
-              className="mt-6 aspect-square w-full max-w-md border border-[#deded7] bg-white object-cover"
-            />
-          ) : null}
-
-          {product.specs && product.specs.length > 0 ? (
-            <section className="mt-8 border border-[#deded7] bg-white p-5">
-              <h2 className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
-                Specifications
-              </h2>
-              <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2">
-                {product.specs.map((spec) => (
-                  <div key={spec.label} className="border-t border-[#ededeb] pt-3">
-                    <dt className="text-[11px] uppercase tracking-[0.3em] text-[#7a7a74]">
-                      {spec.label}
-                    </dt>
-                    <dd className="mt-1 text-sm leading-6 text-[#111111]">{spec.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ) : null}
-
-          <div className="mt-8 flex flex-wrap items-end justify-between gap-4 border border-[#deded7] bg-white p-5">
-            <div>
-              <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
-                {product.actionType === "quote"
-                  ? "Pricing"
-                  : product.actionType === "external" || product.actionType === "dropship"
-                    ? "Price"
-                    : "From"}
-              </p>
-              <p className="text-3xl font-semibold">{product.priceLabel}</p>
+          <section className="py-8">
+            <div className="flex items-center gap-3">
+              <span className="border border-[#deded7] bg-white px-2 py-1 text-[11px] uppercase tracking-[0.28em] text-[#5f5f59]">
+                {product.category}
+              </span>
+              <span className="text-[11px] uppercase tracking-[0.28em] text-[#7a7a74]">
+                {product.badge}
+              </span>
             </div>
 
-            {product.actionType === "external" ? (
-              product.externalPurchaseUrl ? (
-                <a
-                  href={product.externalPurchaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-                >
-                  {product.actionLabel}
-                </a>
-              ) : (
-                <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-[#7a7a74]">
-                  Not yet available
-                </span>
-              )
-            ) : product.actionType === "dropship" ? (
-              <DropshipBuyButton productId={product.id} label={product.actionLabel} />
-            ) : product.actionType === "quote" ? (
-              <Link
-                href="/build/custom-pc"
-                className="border border-[#111111] px-4 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
-              >
-                {product.actionLabel}
-              </Link>
-            ) : (
-              <Link
-                href="/shop"
-                className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-              >
-                {product.actionLabel} — in the shop
-              </Link>
-            )}
-          </div>
-        </section>
-      </div>
+            <h1 className="mt-4 text-4xl font-semibold tracking-[-0.05em]">{product.name}</h1>
+            <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
+              {product.description}
+            </p>
+
+            {product.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={product.imageUrl}
+                alt={product.name}
+                className="mt-6 aspect-square w-full max-w-md border border-[#deded7] bg-white object-cover"
+              />
+            ) : null}
+
+            {product.specs && product.specs.length > 0 ? (
+              <section className="mt-8 border border-[#deded7] bg-white p-5">
+                <h2 className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
+                  Specifications
+                </h2>
+                <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2">
+                  {product.specs.map((spec) => (
+                    <div key={spec.label} className="border-t border-[#ededeb] pt-3">
+                      <dt className="text-[11px] uppercase tracking-[0.3em] text-[#7a7a74]">
+                        {spec.label}
+                      </dt>
+                      <dd className="mt-1 text-sm leading-6 text-[#111111]">{spec.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : null}
+
+            <div
+              id={BUY_BOX_ID}
+              className="mt-8 flex flex-wrap items-end justify-between gap-4 border border-[#deded7] bg-white p-5"
+            >
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
+                  {product.actionType === "quote"
+                    ? "Pricing"
+                    : product.actionType === "external" || product.actionType === "dropship"
+                      ? "Price"
+                      : "From"}
+                </p>
+                <p className="text-3xl font-semibold">{product.priceLabel}</p>
+              </div>
+
+              <div id={BUY_ACTION_ID}>
+                {product.actionType === "external" ? (
+                  product.externalPurchaseUrl ? (
+                    <a
+                      href={product.externalPurchaseUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
+                    >
+                      {product.actionLabel}
+                    </a>
+                  ) : (
+                    <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-[#7a7a74]">
+                      Not yet available
+                    </span>
+                  )
+                ) : product.actionType === "dropship" ? (
+                  <DropshipBuyButton productId={product.id} label={product.actionLabel} />
+                ) : product.actionType === "quote" ? (
+                  <Link
+                    href="/build/custom-pc"
+                    className="border border-[#111111] px-4 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
+                  >
+                    {product.actionLabel}
+                  </Link>
+                ) : (
+                  <Link
+                    href="/shop"
+                    className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
+                  >
+                    {product.actionLabel} — in the shop
+                  </Link>
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+        <StickyBuyBar
+          targetId={BUY_ACTION_ID}
+          productId={product.id}
+          name={product.name}
+          priceLabel={product.priceLabel}
+          actionLabel={product.actionLabel}
+          actionType={product.actionType}
+          externalPurchaseUrl={product.externalPurchaseUrl}
+        />
+      </DropshipCheckoutProvider>
       <SiteFooter />
     </main>
   );
