@@ -52,7 +52,10 @@ export const LISTED_FOR_REFRESH_SQL =
   "SELECT gs_id, source_provider, source_id, qty_on_hand, po_eta_date, " +
   "dealer_cost_cents, map_cents, approved_selling_price_cents, " +
   "availability_checked_at, source_payload_hash, source_missing_since, " +
-  "(SELECT MAX(p.created_at) FROM inventory_diff_proposals p " +
+  // A proposal is dated by its feed's own time (the run's sourceCheckedAt),
+  // falling back to when it was filed for runs that predate that field.
+  "(SELECT MAX(COALESCE(json_extract(r.detail_json, '$.sourceCheckedAt'), p.created_at)) " +
+  "FROM inventory_diff_proposals p LEFT JOIN inventory_import_runs r ON r.id = p.run_id " +
   "WHERE p.gs_id = inventory_records.gs_id AND p.status = 'pending') " +
   "AS newest_pending_proposal_at " +
   "FROM inventory_records WHERE state = 'listed'";
@@ -283,12 +286,12 @@ export function planStockRefresh(
     // stock check from this file would sell on superseded data.
     if (
       record.newest_pending_proposal_at != null &&
-      Number(record.newest_pending_proposal_at) >= now
+      Number(record.newest_pending_proposal_at) > now
     ) {
       held.push({
         record,
         reason:
-          "an import as new as this file left a change waiting for review",
+          "a newer Petra import left a change waiting for review",
       });
       continue;
     }

@@ -261,3 +261,30 @@ test("the command line refuses a file stamped in the future", async () => {
   assert.equal(run.status, 2, run.stderr);
   assert.match(run.stderr, /in the future/);
 });
+
+test("pending proposals are dated by their feed's own time, so the same file still refreshes", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { LISTED_FOR_REFRESH_SQL } = await import("../lib/inventory/petra-stock-refresh.ts");
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE inventory_records (gs_id TEXT, source_provider TEXT, source_id TEXT, qty_on_hand INTEGER,
+    po_eta_date TEXT, dealer_cost_cents INTEGER, map_cents INTEGER, approved_selling_price_cents INTEGER,
+    availability_checked_at INTEGER, source_payload_hash TEXT, source_missing_since INTEGER, state TEXT);
+    CREATE TABLE inventory_import_runs (id TEXT, detail_json TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE inventory_diff_proposals (id TEXT, gs_id TEXT, run_id TEXT, status TEXT, created_at INTEGER);`);
+  const record = listedFor("PIOTSA2000LB", { availability_checked_at: NOW - 8 * 24 * 60 * 60 * 1000 });
+  db.prepare(
+    "INSERT INTO inventory_records VALUES (?,?,?,?,?,?,?,?,?,?,?, 'listed')",
+  ).run(record.gs_id, "petra", record.source_id, 1, null, record.dealer_cost_cents, record.map_cents,
+    record.approved_selling_price_cents, record.availability_checked_at, record.source_payload_hash, null);
+  // The full import ran 5 minutes after Petra made the file and parked a quantity change.
+  db.prepare("INSERT INTO inventory_import_runs VALUES ('run_1', ?)").run(JSON.stringify({ sourceCheckedAt: NOW }));
+  db.prepare("INSERT INTO inventory_diff_proposals VALUES ('p1', ?, 'run_1', 'pending', ?)").run(record.gs_id, NOW + 5 * 60 * 1000);
+  const [row] = db.prepare(LISTED_FOR_REFRESH_SQL).all();
+  assert.equal(row.newest_pending_proposal_at, NOW);
+  const listed = loadListed([{ ...row }]);
+  const sameFile = planStockRefresh(FEED.rows, listed, NOW);
+  assert.equal(sameFile.updates.length, 1, JSON.stringify(sameFile.held));
+  const olderFile = planStockRefresh(FEED.rows, listed, NOW - 60 * 1000);
+  assert.equal(olderFile.updates.length, 0);
+  db.close();
+});

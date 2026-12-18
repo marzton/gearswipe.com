@@ -327,7 +327,9 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
 
     run.status = "completed";
     run.finishedAt = now;
-    run.detail = { flagCounts, skipped, duplicateRowsInFeed, proposalsDeduped };
+    // sourceCheckedAt: when the feed's data was true. The stock refresh
+    // compares pending proposals by this, not by when the import ran.
+    run.detail = { flagCounts, skipped, duplicateRowsInFeed, proposalsDeduped, sourceCheckedAt: checkedAt };
     await store.finishRun(runId, run);
   } catch (error) {
     // Never strand a run at "running": record it failed — with the
@@ -342,6 +344,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
       skipped,
       duplicateRowsInFeed,
       proposalsDeduped,
+      sourceCheckedAt: checkedAt,
       error: error instanceof Error ? error.message : String(error),
     };
     try {
