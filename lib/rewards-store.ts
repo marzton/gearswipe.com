@@ -84,8 +84,8 @@ export async function listRewardSignupsForEmail(email: string, workspace: MailWo
           eq(schema.rewardSignups.workspace, workspace),
         ),
       )
-      .orderBy(desc(schema.rewardSignups.updatedAt), desc(schema.rewardSignups.id))
-      .limit(5);
+      // No limit: the account page sums every row into the points balance.
+      .orderBy(desc(schema.rewardSignups.updatedAt), desc(schema.rewardSignups.id));
   } catch (error) {
     if (!isMissingDb(error)) throw error;
     return [];
