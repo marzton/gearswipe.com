@@ -41,6 +41,13 @@ export async function GET() {
 export async function POST(request: Request) {
   const authorization = await authorizeOperator();
   if (!authorization.authorized) return operatorApiFailure(authorization);
+  const requestOrigin = request.headers.get("origin");
+  if (!requestOrigin || requestOrigin !== new URL(request.url).origin) {
+    return Response.json(
+      { error: "Request not allowed." },
+      { status: 403 },
+    );
+  }
   const db = getDb();
   if (!db)
     return Response.json(
