@@ -40,7 +40,7 @@ function CardDropshipButton({ productId, label }: { productId: string; label: st
 /** Listed inventory sold through GearSwipe checkout or a cleared external link. */
 function isBuyableHere(product: StoreProduct): boolean {
   return (
-    product.actionType === "dropship" ||
+    (product.actionType === "dropship" && product.checkoutAvailable === true) ||
     (product.actionType === "external" && Boolean(product.externalPurchaseUrl))
   );
 }
@@ -272,12 +272,12 @@ export function StorefrontCatalog({
               </span>
             )
           ) : product.actionType === "dropship" ? (
-            soldOut.has(product.id) ? (
-              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
-                Sold out
-              </span>
-            ) : (
+            product.checkoutAvailable === true ? (
               <CardDropshipButton productId={product.id} label={product.actionLabel} />
+            ) : (
+              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+                Not available to buy right now
+              </span>
             )
           ) : product.actionType === "quote" ? (
             <Link

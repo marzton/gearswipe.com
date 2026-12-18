@@ -26,6 +26,8 @@ export type StoreProduct = {
   description: string;
   actionLabel: string;
   actionType: StoreProductAction;
+  /** Server-observed readiness for dropship; missing or false never enables a button. */
+  checkoutAvailable?: boolean;
   badge: string;
   specs?: ReadonlyArray<StoreProductSpec>;
   imageUrl?: string;
