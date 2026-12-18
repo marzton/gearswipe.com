@@ -751,3 +751,181 @@ test("regression (Copilot: align local schema constraints + enable foreign keys)
     close();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Regression tests for the Codex P2 findings left out of scope by PR #276
+// (the Copilot-fixes PR for #275, merged Dec 12, 2026 as e469b0c3). Each
+// test names the finding it covers.
+// ---------------------------------------------------------------------------
+
+test("regression (Codex P2: push gate reads stored MAP vs a pending MAP-raising proposal): a pending proposal that raises MAP above the approved price blocks push and listing", async () => {
+  const { store, close } = freshStore();
+  try {
+    const rows = [
+      syntheticRow({ sourceId: "SKU-PENDING-MAP", mapCents: 20000, sourceEvidenceRef: "s#line-1", sourcePayloadHash: "a".repeat(64) }),
+      syntheticRow({ sourceId: "SKU-PENDING-OK", mapCents: 20000, sourceEvidenceRef: "s#line-2", sourcePayloadHash: "b".repeat(64) }),
+    ];
+    await importFeed(store, syntheticImportOptions(rows, T0));
+    const blockedId = gsIdFor("synthetic", "SKU-PENDING-MAP");
+    const okId = gsIdFor("synthetic", "SKU-PENDING-OK");
+    for (const id of [blockedId, okId]) {
+      await transitionRecord(store, id, "needs_review", T0);
+      await approveRecord(store, id, { by: "op", approvedSellingPriceCents: 25000, now: T0 });
+      await setDropshipEligibility(store, id, { value: "confirmed", now: T0 });
+    }
+
+    // The feed raises MAP on both records: above the approved price on the
+    // first (30000 > 25000), still below it on the second (24000 < 25000).
+    // Both changes park as pending proposals; stored MAP stays 20000.
+    const raised = [
+      syntheticRow({ sourceId: "SKU-PENDING-MAP", mapCents: 30000, sourceEvidenceRef: "s#line-1", sourcePayloadHash: "c".repeat(64) }),
+      syntheticRow({ sourceId: "SKU-PENDING-OK", mapCents: 24000, sourceEvidenceRef: "s#line-2", sourcePayloadHash: "d".repeat(64) }),
+    ];
+    const run = await importFeed(store, syntheticImportOptions(raised, T1));
+    assert.equal(run.proposalsCreated, 2);
+    assert.equal((await store.getRecord(blockedId)).mapCents, 20000);
+
+    // Against the stored MAP alone the price looks fine; the gate must
+    // also read the pending proposal.
+    const blockedRecord = await store.getRecord(blockedId);
+    const gate = evaluatePushEligibility(blockedRecord, await store.listProposals(blockedId));
+    assert.equal(gate.eligible, false);
+    assert.ok(gate.blockers.includes("approved_price_below_pending_map"));
+    await assert.rejects(
+      () => markPushedDraft(store, blockedId, { medusaProductId: "prod_blocked", now: T1 }),
+      /approved_price_below_pending_map/,
+    );
+    assert.equal((await store.getRecord(blockedId)).state, "approved");
+
+    // A resolved (non-pending) proposal does not block: only pending
+    // proposals describe a MAP the operator has not yet adjudicated.
+    const dismissedGate = evaluatePushEligibility(blockedRecord, [
+      {
+        id: "prop_dismissed",
+        gsId: blockedId,
+        runId: "run_x",
+        changes: [{ field: "mapCents", from: 20000, to: 99999 }],
+        status: "dismissed",
+        createdAt: T1,
+        resolvedAt: T1,
+        resolvedBy: "op",
+      },
+    ]);
+    assert.equal(dismissedGate.eligible, true);
+    // Another record's pending proposal never blocks this record.
+    const foreignGate = evaluatePushEligibility(blockedRecord, [
+      {
+        id: "prop_foreign",
+        gsId: okId,
+        runId: "run_x",
+        changes: [{ field: "mapCents", from: 20000, to: 99999 }],
+        status: "pending",
+        createdAt: T1,
+        resolvedAt: null,
+        resolvedBy: null,
+      },
+    ]);
+    assert.equal(foreignGate.eligible, true);
+
+    // A pending MAP raise that stays at/below the approved price is not a
+    // blanket block: the push proceeds.
+    const pushed = await markPushedDraft(store, okId, { medusaProductId: "prod_ok", now: T1 });
+    assert.equal(pushed.state, "pushed_draft");
+
+    // Listing re-checks the same gate: a later pending raise above the
+    // approved price blocks pushed_draft -> listed too.
+    const raisedAgain = [
+      syntheticRow({ sourceId: "SKU-PENDING-MAP", mapCents: 30000, sourceEvidenceRef: "s#line-1", sourcePayloadHash: "c".repeat(64) }),
+      syntheticRow({ sourceId: "SKU-PENDING-OK", mapCents: 26000, sourceEvidenceRef: "s#line-2", sourcePayloadHash: "e".repeat(64) }),
+    ];
+    await importFeed(store, syntheticImportOptions(raisedAgain, T2));
+    await assert.rejects(
+      () => transitionRecord(store, okId, "listed", T2),
+      /approved_price_below_pending_map/,
+    );
+    assert.equal((await store.getRecord(okId)).state, "pushed_draft");
+  } finally {
+    close();
+  }
+});
+
+test("regression (Codex P2: duplicate pending proposals): re-importing the same changed feed does not stack identical pending proposals", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, syntheticImportOptions([syntheticRow({ sourceId: "SKU-DUP-PROP", qtyOnHand: 5 })], T0));
+    const id = gsIdFor("synthetic", "SKU-DUP-PROP");
+    await transitionRecord(store, id, "needs_review", T0);
+    await approveRecord(store, id, { by: "op", approvedSellingPriceCents: 5000, now: T0 });
+
+    const changed = [syntheticRow({ sourceId: "SKU-DUP-PROP", qtyOnHand: 3, sourcePayloadHash: "1".repeat(64) })];
+    const run1 = await importFeed(store, syntheticImportOptions(changed, T1));
+    assert.equal(run1.rowsChanged, 1);
+    assert.equal(run1.proposalsCreated, 1);
+    assert.equal((await store.listProposals(id)).length, 1);
+
+    // The stored qty is still 5 (the change is parked), so the identical
+    // feed diffs identically again — it must not file a second copy.
+    const run2 = await importFeed(store, syntheticImportOptions(changed, T2));
+    assert.equal(run2.rowsChanged, 1);
+    assert.equal(run2.proposalsCreated, 0);
+    assert.equal(run2.detail.proposalsDeduped, 1);
+    const proposals = await store.listProposals(id);
+    assert.equal(proposals.length, 1);
+    assert.equal(proposals[0].status, "pending");
+    assert.deepEqual(proposals[0].changes, [{ field: "qtyOnHand", from: 5, to: 3 }]);
+
+    // A genuinely different change is not a duplicate and still files.
+    const changedAgain = [syntheticRow({ sourceId: "SKU-DUP-PROP", qtyOnHand: 2, sourcePayloadHash: "2".repeat(64) })];
+    const run3 = await importFeed(store, syntheticImportOptions(changedAgain, T2 + 60_000));
+    assert.equal(run3.proposalsCreated, 1);
+    assert.equal((await store.listProposals(id)).length, 2);
+  } finally {
+    close();
+  }
+});
+
+test("regression (Codex P2: normalizationVersion not refreshed): re-import refreshes normalizationVersion with the rest of the retrieval metadata", async () => {
+  const { store, close } = freshStore();
+  try {
+    const v1 = { ...syntheticImportOptions([syntheticRow({ sourceId: "SKU-NORMVER" })], T0), normalizationVersion: "test-v1" };
+    await importFeed(store, v1);
+    const id = gsIdFor("synthetic", "SKU-NORMVER");
+    assert.equal((await store.getRecord(id)).normalizationVersion, "test-v1");
+
+    // Unchanged re-import under a new normalization version: the stored
+    // values are exactly what the new version produces, so the version
+    // advances with retrieved_at / hash / evidence ref.
+    const v2 = { ...syntheticImportOptions([syntheticRow({ sourceId: "SKU-NORMVER" })], T1), normalizationVersion: "test-v2" };
+    const run2 = await importFeed(store, v2);
+    assert.equal(run2.rowsUnchanged, 1);
+    assert.equal((await store.getRecord(id)).normalizationVersion, "test-v2");
+
+    // Changed re-import updated in place under a newer version.
+    const v3 = {
+      ...syntheticImportOptions([syntheticRow({ sourceId: "SKU-NORMVER", qtyOnHand: 9 })], T2),
+      normalizationVersion: "test-v3",
+    };
+    await importFeed(store, v3);
+    const updated = await store.getRecord(id);
+    assert.equal(updated.qtyOnHand, 9);
+    assert.equal(updated.normalizationVersion, "test-v3");
+
+    // Operator-acted record: the change parks in a proposal and stored
+    // values stay, but the retrieval-metadata group (hash, evidence ref,
+    // retrieved_at, check flags) already describes the latest sighting —
+    // normalizationVersion is part of that group and advances with it.
+    await transitionRecord(store, id, "needs_review", T2);
+    await approveRecord(store, id, { by: "op", approvedSellingPriceCents: 5000, now: T2 });
+    const v4 = {
+      ...syntheticImportOptions([syntheticRow({ sourceId: "SKU-NORMVER", qtyOnHand: 7 })], T2 + 60_000),
+      normalizationVersion: "test-v4",
+    };
+    const run4 = await importFeed(store, v4);
+    assert.equal(run4.proposalsCreated, 1);
+    const approved = await store.getRecord(id);
+    assert.equal(approved.qtyOnHand, 9);
+    assert.equal(approved.normalizationVersion, "test-v4");
+  } finally {
+    close();
+  }
+});

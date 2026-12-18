@@ -15,6 +15,10 @@ type OrderState =
   | { phase: "error"; message: string }
   | {
       phase: "ready";
+      kind: "license" | "dropship";
+      number?: string;
+      testMode?: boolean;
+      tracking?: { carrier: string; number: string; url: string | null } | null;
       productName: string;
       amountCents: number;
       status: string;
@@ -46,6 +50,10 @@ export default function CheckoutSuccessPage() {
         if (response?.ok) {
           const data = (await response.json()) as {
             order: {
+              kind?: "license" | "dropship";
+              number?: string;
+              testMode?: boolean;
+              tracking?: { carrier: string; number: string; url: string | null } | null;
               productName: string;
               amountCents: number;
               status: string;
@@ -53,9 +61,18 @@ export default function CheckoutSuccessPage() {
             };
           };
           if (cancelled) return;
-          if (data.order.status === "fulfilled" || data.order.status === "fulfillment_failed") {
+          const kind = data.order.kind === "dropship" ? "dropship" : "license";
+          const settled =
+            kind === "dropship"
+              ? data.order.status !== "pending"
+              : data.order.status === "fulfilled" || data.order.status === "fulfillment_failed";
+          if (settled) {
             setState({
               phase: "ready",
+              kind,
+              number: data.order.number,
+              testMode: data.order.testMode,
+              tracking: data.order.tracking ?? null,
               productName: data.order.productName,
               amountCents: data.order.amountCents,
               status: data.order.status,
@@ -65,6 +82,10 @@ export default function CheckoutSuccessPage() {
           }
           setState({
             phase: "ready",
+            kind,
+            number: data.order.number,
+            testMode: data.order.testMode,
+            tracking: data.order.tracking ?? null,
             productName: data.order.productName,
             amountCents: data.order.amountCents,
             status: data.order.status,
@@ -112,35 +133,73 @@ export default function CheckoutSuccessPage() {
                       <Price label={formatMoney(state.amountCents)} className="text-sm" />
                     </div>
 
-                    {state.status === "fulfilled" && state.licenseKey ? (
-                      <>
-                        <p className="text-sm leading-6 text-muted-foreground">
-                          Your license key is ready. Save it somewhere safe — this page is
-                          the delivery receipt.
-                        </p>
-                        <code className="block rounded-lg bg-background px-4 py-3 font-mono text-base font-medium tracking-wide select-all">
-                          {state.licenseKey}
-                        </code>
-                      </>
-                    ) : null}
+            {state.kind === "dropship" && state.testMode ? (
+              <p className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm text-[#111111]">
+                Test order: no money was charged.
+              </p>
+            ) : null}
 
-                    {state.status === "fulfillment_failed" ? (
-                      <p className="text-sm leading-6 text-muted-foreground">
-                        Your payment went through but delivery needs a human touch. We
-                        have your order flagged — contact us with your Stripe receipt
-                        and we will deliver your key or refund you.
-                      </p>
-                    ) : null}
+            {state.kind === "dropship" && state.number ? (
+              <p className="text-sm text-[#5f5f59]">
+                Order number <span className="font-medium text-[#111111]">{state.number}</span>. A
+                receipt is on its way to your email.
+              </p>
+            ) : null}
 
-                    {state.status !== "fulfilled" && state.status !== "fulfillment_failed" ? (
-                      <p className="text-sm leading-6 text-muted-foreground">
-                        Your payment is confirmed and your key is being prepared. Refresh
-                        this page in a few seconds.
-                      </p>
-                    ) : null}
-                  </div>
-                ) : null}
-              </section>
+            {state.kind === "dropship" && state.tracking ? (
+              <p className="text-sm leading-7 text-[#5f5f59]">
+                Tracking ({state.tracking.carrier}):{" "}
+                {state.tracking.url ? (
+                  <a href={state.tracking.url} target="_blank" rel="noreferrer" className="font-medium text-[#111111] underline">
+                    {state.tracking.number}
+                  </a>
+                ) : (
+                  <span className="font-medium text-[#111111]">{state.tracking.number}</span>
+                )}
+              </p>
+            ) : null}
+
+            {state.kind === "dropship" ? (
+              <p className="text-sm leading-7 text-[#5f5f59]">
+                {state.status === "pending"
+                  ? "We're confirming your payment. Refresh this page in a few seconds."
+                  : state.status === "shipped"
+                    ? "Your order has shipped."
+                    : state.status === "expired" || state.status === "cancelled" || state.status === "refunded"
+                      ? "This checkout didn't complete. If you were charged, contact us with your Stripe receipt."
+                      : "Your order is confirmed. It ships directly from our supplier's warehouse, and we'll email you tracking once it's on the way."}
+              </p>
+            ) : null}
+
+            {state.kind === "license" && state.status === "fulfilled" && state.licenseKey ? (
+              <>
+                <p className="text-sm leading-7 text-[#5f5f59]">
+                  Your license key is ready. Save it somewhere safe — this page is
+                  the delivery receipt.
+                </p>
+                <code className="block border border-[#111111] bg-[#fafaf8] px-4 py-3 text-base font-semibold tracking-wide text-[#111111] select-all">
+                  {state.licenseKey}
+                </code>
+              </>
+            ) : null}
+
+            {state.kind === "license" && state.status === "fulfillment_failed" ? (
+              <p className="text-sm leading-7 text-[#5f5f59]">
+                Your payment went through but delivery needs a human touch. We
+                have your order flagged — contact us with your Stripe receipt
+                and we will deliver your key or refund you.
+              </p>
+            ) : null}
+
+            {state.kind === "license" && state.status !== "fulfilled" && state.status !== "fulfillment_failed" ? (
+              <p className="text-sm leading-7 text-[#5f5f59]">
+                Your payment is confirmed and your key is being prepared. Refresh
+                this page in a few seconds.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
 
               <div>
                 <Link href="/shop" className={buttonClasses({ size: "lg" })}>

@@ -1,29 +1,15 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { IBM_Plex_Mono, IBM_Plex_Sans, Oswald } from "next/font/google";
 import type { CSSProperties, ReactNode } from "react";
-import { FieldTestSignup } from "../components/field-test-signup";
+import { SiteHeader } from "../components/SiteHeader";
+import { SiteFooter } from "../components/SiteFooter";
+import { LaunchSlider } from "../components/launch-slider";
+import { getRuntimeEnv } from "../db";
+import type { D1Like } from "../lib/license-pool";
+import { loadListedInventoryProducts } from "../lib/shop-catalog";
+import { launchHeadline, launchSlides } from "../lib/launch-slides";
 
-// Scoped to this route rather than the root layout: the rest of the site still
-// runs on Space Grotesk / Inter, and these three would otherwise preload on
-// every page that does not use them.
-const oswald = Oswald({
-  variable: "--font-oswald",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
-const plexSans = IBM_Plex_Sans({
-  variable: "--font-plex-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-});
-
-const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-});
+// The going-live slider reads the shop's listed inventory on each request.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "GearSwipe — Quality survives the swipe.",
@@ -145,39 +131,14 @@ const METHOD_STEPS = [
   "Revisit",
 ];
 
-const FOOTER_LINKS = [
-  { label: "Field Tests", href: "#field-tests" },
-  { label: "Compare", href: "#compare" },
-  { label: "Worth Owning", href: "#worth-owning" },
-  { label: "Heritage", href: "#still-here" },
-  { label: "Under the Surface", href: "#under-the-surface" },
-  { label: "Privacy", href: "/privacy" },
-  { label: "Terms", href: "/terms" },
-];
+export default async function HomePage() {
+  const slides = launchSlides(
+    await loadListedInventoryProducts(getRuntimeEnv()?.DB as unknown as D1Like | undefined),
+  );
 
-export default function HomePage() {
   return (
-    <main
-      className={`${oswald.variable} ${plexSans.variable} ${plexMono.variable} ${body} min-h-screen bg-[#F2F0EA] text-[#111111]`}
-    >
-      <header
-        className={`flex items-center justify-between border-b ${LINE} px-6 py-6 sm:px-12`}
-      >
-        <span
-          className={`${display} text-[22px] font-bold uppercase tracking-[-0.01em]`}
-        >
-          GearSwipe
-        </span>
-        <nav
-          className={`${mono} flex flex-wrap items-center gap-x-6 gap-y-2 text-[11px] uppercase tracking-[0.1em] sm:gap-x-8`}
-        >
-          <a className="transition hover:text-[#FF5A1F]" href="#search">Search</a>
-          <a className="transition hover:text-[#FF5A1F]" href="#field-tests">Field Tests</a>
-          <a className="transition hover:text-[#FF5A1F]" href="#compare">Compare</a>
-          <Link className="transition hover:text-[#FF5A1F]" href="/blog">Journal</Link>
-          <Link className="transition hover:text-[#FF5A1F]" href="/shop">Shop</Link>
-        </nav>
-      </header>
+    <main className={`${body} min-h-screen bg-[#F2F0EA] text-[#111111]`}>
+      <SiteHeader />
 
       <section className="px-6 pt-16 sm:px-12">
         <div className="mx-auto max-w-[1240px]">
@@ -195,12 +156,31 @@ export default function HomePage() {
             <a href="#methodology" className={SECONDARY_BUTTON}>How we test</a>
           </div>
 
-          <Plate
-            className="mt-16 h-[360px] sm:h-[560px]"
-            gradient="linear-gradient(165deg, #DAD5C8 0%, #B6B0A0 55%, #96917F 100%)"
-            figure="Fig. 01"
-            caption="Construction detail — Black Voyage Zephyr 60L"
-          />
+          {slides.length > 0 ? (
+            <div id="now-live" className="mt-16 scroll-mt-28">
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <Eyebrow tone="orange">Now live — the GearSwipe shop</Eyebrow>
+                  <h2
+                    className={`${display} mt-3 max-w-[720px] text-3xl font-bold uppercase leading-[1.05] tracking-[-0.005em] sm:text-[44px]`}
+                  >
+                    {launchHeadline(slides)}
+                  </h2>
+                </div>
+                <a href="/shop" className={SECONDARY_BUTTON}>
+                  Shop all
+                </a>
+              </div>
+              <LaunchSlider slides={slides} />
+            </div>
+          ) : (
+            <Plate
+              className="mt-16 h-[360px] sm:h-[560px]"
+              gradient="linear-gradient(165deg, #DAD5C8 0%, #B6B0A0 55%, #96917F 100%)"
+              figure="Fig. 01"
+              caption="Construction detail — Black Voyage Zephyr 60L"
+            />
+          )}
         </div>
       </section>
 
@@ -430,38 +410,7 @@ export default function HomePage() {
 
       <Rule />
 
-      <footer className="px-6 pb-10 pt-14 sm:px-12">
-        <div className="mx-auto max-w-[1240px]">
-          <div
-            className={`grid items-start gap-12 border-b ${LINE} pb-9 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.5fr)]`}
-          >
-            <div>
-              <p className={`${display} text-xl font-bold uppercase tracking-[-0.01em]`}>
-                GearSwipe
-              </p>
-              <p className="mt-3 max-w-[42ch] text-sm leading-[1.6] text-[#8B8D8F]">
-                Find it. Test it. Keep what lasts.
-              </p>
-            </div>
-            <FieldTestSignup />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-6">
-            <div
-              className={`${mono} flex flex-wrap gap-x-6 gap-y-2 text-[11px] uppercase tracking-[0.06em]`}
-            >
-              {FOOTER_LINKS.map((link) => (
-                <a key={link.href} href={link.href} className="transition hover:text-[#FF5A1F]">
-                  {link.label}
-                </a>
-              ))}
-            </div>
-            <p className={`${mono} text-[10px] uppercase tracking-[0.06em] text-[#8B8D8F]`}>
-              © GearSwipe — Quality survives the swipe.
-            </p>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </main>
   );
 }

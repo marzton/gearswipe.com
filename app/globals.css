@@ -1,6 +1,19 @@
 @import "tailwindcss";
 
-@plugin '@tailwindcss/typography';
+:root {
+  --radius: 0;
+  /* GearSwipe brand tokens: one palette, shared by every surface. Ink/paper
+     match the logo marks in public/brand/; accent is the "swipe" orange. */
+  --gs-ink: #111111;
+  --gs-paper: #f2f0ea;
+  --gs-paper-soft: #fafaf8;
+  --gs-accent: #ff5a1f;
+  --gs-hairline: #deded7;
+  --gs-muted: #8b8d8f;
+
+  --background: var(--gs-paper);
+  --foreground: var(--gs-ink);
+}
 
 /*
  * Design system transplanted from vercel/shop (MIT) — app/globals.css.
@@ -11,21 +24,16 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  /* Brand accent slot (vercel/shop: --color-shop #5A31F4). GearSwipe's
-     brand accent is the orange used across its logo and homepage. */
-  --color-shop: #ff5a1f;
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --text-xxs: 0.625rem;
-  /* Headings track tighter as they grow (Geist behavior); attaches to every text-* utility. */
-  --text-lg--letter-spacing: -0.01em;
-  --text-xl--letter-spacing: -0.015em;
-  --text-2xl--letter-spacing: -0.02em;
-  --text-3xl--letter-spacing: -0.025em;
-  --text-4xl--letter-spacing: -0.03em;
-  --text-5xl--letter-spacing: -0.035em;
-  --text-6xl--letter-spacing: -0.04em;
-  --text-7xl--letter-spacing: -0.045em;
+  --color-gs-ink: var(--gs-ink);
+  --color-gs-paper: var(--gs-paper);
+  --color-gs-paper-soft: var(--gs-paper-soft);
+  --color-gs-accent: var(--gs-accent);
+  --color-gs-hairline: var(--gs-hairline);
+  --color-gs-muted: var(--gs-muted);
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
+  --font-display: var(--font-oswald);
+}
 
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -77,11 +85,32 @@
   --ring: #5a5a5a;
 }
 
-@layer components {
-  .prose :where(h1, h2, h3, h4):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
-    letter-spacing: -0.025em; /* tracking-tight */
-    font-weight: 400;
-  }
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-plex-sans), Arial, Helvetica, sans-serif;
+  text-rendering: optimizeLegibility;
+  /* Long words, emails and model numbers wrap instead of spilling out of
+     their boxes on narrow screens. */
+  overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
 }
 
 @layer base {
@@ -115,6 +144,6 @@
 }
 
 ::selection {
-  background: var(--color-shop);
-  color: #ffffff;
+  background: rgba(255, 90, 31, 0.25);
+  color: var(--gs-ink);
 }
