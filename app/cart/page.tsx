@@ -1,19 +1,36 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   clearCart,
   formatMoney,
+  type CartEntry,
   getCartCount,
   readCart,
   removeFromCart,
   setCartQuantity,
   summarizeCart,
 } from "../../lib/cart";
+import { Price } from "../../components/product/price";
+import { ShopFooter, ShopNav } from "../../components/shop-chrome";
+import { Button } from "../../components/ui/button";
+import { Container } from "../../components/ui/container";
+import { Input } from "../../components/ui/input";
+import { Label } from "../../components/ui/label";
+import { Page } from "../../components/ui/page";
+import { Sections } from "../../components/ui/sections";
+import { Textarea } from "../../components/ui/textarea";
 
+/**
+ * Cart page restyled on the vercel/shop framework (MIT): shop chrome,
+ * layout primitives, mono prices, and ui form primitives. Cart and
+ * checkout-request behavior is unchanged.
+ */
 export default function CartPage() {
-  const [cartEntries, setCartEntries] = useState(() => readCart());
+  // Start empty so the server render and first client render agree; the
+  // mount effect below syncs from localStorage (initializing from readCart
+  // caused a hydration mismatch whenever the cart already had items).
+  const [cartEntries, setCartEntries] = useState<CartEntry[]>([]);
   const [message, setMessage] = useState("Review your items and request checkout.");
   const [loading, setLoading] = useState(false);
 
@@ -65,185 +82,171 @@ export default function CartPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
-      <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
-            Gearswipe
-          </Link>
-          <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
-            Shop
-          </Link>
-        </header>
-
-        <section className="grid gap-6 py-10 lg:grid-cols-[1.02fr_0.98fr]">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Cart</p>
-            <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">
-              Review your Gearswipe order.
-            </h1>
-            <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
-              Fixed-price products can move through a clean request checkout. Quote items
-              stay visible so custom builds can be handled separately.
-            </p>
-
-            <div className="mt-6 grid gap-3">
-              <div className="border border-[#deded7] bg-white p-4">
-                <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">Items</p>
-                <p className="mt-2 text-2xl font-semibold">{getCartCount(cartEntries)}</p>
-              </div>
-              <div className="border border-[#deded7] bg-white p-4">
-                <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">Subtotal</p>
-                <p className="mt-2 text-2xl font-semibold">{formatMoney(summary.subtotalCents)}</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="border border-[#deded7] bg-white p-5 sm:p-6">
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Status</p>
-            <p className="mt-2 border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm text-[#5f5f59]">
-              {message}
-            </p>
-            <div className="mt-4 space-y-3">
-              {summary.lines.length === 0 ? (
-                <p className="text-sm leading-7 text-[#5f5f59]">
-                  Your cart is empty. Add a few items from the shop first.
+    <div className="flex min-h-dvh flex-col">
+      <ShopNav />
+      <main className="flex flex-1 flex-col min-w-0">
+        <Page>
+          <Container>
+            <Sections>
+              <div className="grid gap-4">
+                <h1 className="text-4xl sm:text-5xl">Review your Gearswipe order.</h1>
+                <p className="max-w-2xl text-base text-muted-foreground">
+                  Fixed-price products can move through a clean request checkout. Quote items
+                  stay visible so custom builds can be handled separately.
                 </p>
-              ) : (
-                summary.lines.map((line) => (
-                  <article key={line.productId} className="border border-[#deded7] bg-[#fafaf8] p-4">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <p className="text-base font-medium text-[#111111]">{line.name}</p>
-                        <p className="mt-1 text-sm text-[#5f5f59]">{line.category}</p>
-                      </div>
-                      <p className="text-sm font-medium text-[#111111]">
-                        {line.lineTotalCents === null ? line.priceLabel : formatMoney(line.lineTotalCents)}
+              </div>
+
+              <p className="rounded-lg border border-border px-4 py-3 text-sm text-muted-foreground" role="status">
+                {message}
+              </p>
+
+              <div className="grid gap-10 lg:grid-cols-10 lg:items-start lg:gap-5">
+                <div className="grid gap-10 lg:col-span-6">
+                  <div>
+                    {summary.lines.length === 0 ? (
+                      <p className="text-sm leading-6 text-muted-foreground">
+                        Your cart is empty. Add a few items from the shop first.
                       </p>
+                    ) : (
+                      summary.lines.map((line) => (
+                        <article key={line.productId} className="flex gap-4 border-b border-border py-5 first:pt-0">
+                          <div className="grid flex-1 gap-2">
+                            <div className="flex items-start justify-between gap-4">
+                              <div>
+                                <p className="text-sm font-medium">{line.name}</p>
+                                <p className="mt-0.5 text-sm text-muted-foreground">{line.category}</p>
+                              </div>
+                              <Price
+                                label={line.lineTotalCents === null ? line.priceLabel : formatMoney(line.lineTotalCents)}
+                                className="text-sm"
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <button
+                                type="button"
+                                aria-label={`Decrease quantity of ${line.name}`}
+                                onClick={() => {
+                                  setCartQuantity(line.productId, line.quantity - 1);
+                                  setCartEntries(readCart());
+                                }}
+                                className="flex size-8 items-center justify-center rounded-lg border border-border text-sm transition-colors hover:border-foreground"
+                              >
+                                -
+                              </button>
+                              <span className="min-w-14 text-center text-sm text-muted-foreground">
+                                Qty {line.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Increase quantity of ${line.name}`}
+                                onClick={() => {
+                                  setCartQuantity(line.productId, line.quantity + 1);
+                                  setCartEntries(readCart());
+                                }}
+                                className="flex size-8 items-center justify-center rounded-lg border border-border text-sm transition-colors hover:border-foreground"
+                              >
+                                +
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  removeFromCart(line.productId);
+                                  setCartEntries(readCart());
+                                }}
+                                className="text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-5">
+                    <div className="grid gap-1">
+                      <p className="text-sm text-muted-foreground">Items</p>
+                      <p className="font-mono text-xl tabular-nums tracking-tight">{getCartCount(cartEntries)}</p>
                     </div>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCartQuantity(line.productId, line.quantity - 1);
-                          setCartEntries(readCart());
-                        }}
-                        className="border border-[#deded7] px-3 py-2 text-sm"
-                      >
-                        -
-                      </button>
-                      <span className="min-w-10 text-sm text-[#5f5f59]">Qty {line.quantity}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCartQuantity(line.productId, line.quantity + 1);
-                          setCartEntries(readCart());
-                        }}
-                        className="border border-[#deded7] px-3 py-2 text-sm"
-                      >
-                        +
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          removeFromCart(line.productId);
-                          setCartEntries(readCart());
-                        }}
-                        className="border border-[#111111] px-3 py-2 text-sm"
-                      >
-                        Remove
-                      </button>
+                    <div className="grid gap-1">
+                      <p className="text-sm text-muted-foreground">Fixed-price items</p>
+                      <p className="font-mono text-xl tabular-nums tracking-tight">{summary.fixedLineCount}</p>
                     </div>
-                  </article>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
+                    <div className="grid gap-1">
+                      <p className="text-sm text-muted-foreground">Quote items</p>
+                      <p className="font-mono text-xl tabular-nums tracking-tight">{summary.quoteLineCount}</p>
+                    </div>
+                  </div>
+                </div>
 
-        <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[1fr_0.95fr]">
-          <form onSubmit={submitCheckout} className="border border-[#deded7] bg-white p-5 sm:p-6">
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Checkout request</p>
-            <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em]">
-              Send your cart to Gearswipe
-            </h2>
-            <p className="mt-2 text-sm leading-7 text-[#5f5f59]">
-              This queues a purchase review and hands the cart to the store team.
-            </p>
+                <form
+                  onSubmit={submitCheckout}
+                  className="grid gap-5 rounded-lg bg-accent p-5 sm:p-6 lg:sticky lg:top-20 lg:col-span-4"
+                >
+                  <div className="grid gap-2">
+                    <h2 className="text-2xl sm:text-3xl">Send your cart to Gearswipe</h2>
+                    <p className="text-sm text-muted-foreground">
+                      This queues a purchase review and hands the cart to the store team.
+                    </p>
+                  </div>
 
-            <div className="mt-5 grid gap-3 md:grid-cols-2">
-              <label className="grid gap-2">
-                <span className="text-sm text-[#44443f]">Name</span>
-                <input
-                  name="name"
-                  required
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
-                  placeholder="Your name"
-                />
-              </label>
-              <label className="grid gap-2">
-                <span className="text-sm text-[#44443f]">Email</span>
-                <input
-                  name="email"
-                  type="email"
-                  required
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
-                  placeholder="you@example.com"
-                />
-              </label>
-            </div>
+                  <div className="flex items-baseline justify-between gap-4">
+                    <span className="text-sm text-muted-foreground">Subtotal</span>
+                    <Price label={formatMoney(summary.subtotalCents)} />
+                  </div>
 
-            <label className="mt-4 grid gap-2">
-              <span className="text-sm text-[#44443f]">Notes</span>
-              <textarea
-                name="message"
-                rows={5}
-                className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
-                placeholder="Shipping details, timing, build questions..."
-              />
-            </label>
+                  <div className="grid gap-5">
+                    <div className="grid gap-2.5">
+                      <Label htmlFor="checkout-name">Name</Label>
+                      <Input id="checkout-name" name="name" required placeholder="Your name" className="bg-background" />
+                    </div>
+                    <div className="grid gap-2.5">
+                      <Label htmlFor="checkout-email">Email</Label>
+                      <Input
+                        id="checkout-email"
+                        name="email"
+                        type="email"
+                        required
+                        placeholder="you@example.com"
+                        className="bg-background"
+                      />
+                    </div>
+                    <div className="grid gap-2.5">
+                      <Label htmlFor="checkout-notes">Notes</Label>
+                      <Textarea
+                        id="checkout-notes"
+                        name="message"
+                        rows={5}
+                        placeholder="Shipping details, timing, build questions..."
+                        className="bg-background"
+                      />
+                    </div>
+                  </div>
 
-            <div className="mt-5 flex flex-wrap gap-3">
-              <button
-                type="submit"
-                disabled={loading || summary.lines.length === 0}
-                className="border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-70"
-              >
-                {loading ? "Sending..." : "Request checkout"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearCart();
-                  setCartEntries([]);
-                }}
-                className="border border-[#deded7] px-4 py-3 text-sm"
-              >
-                Empty cart
-              </button>
-            </div>
-          </form>
-
-          <aside className="border border-[#deded7] bg-[#fafaf8] p-5 sm:p-6">
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Summary</p>
-            <div className="mt-4 space-y-3">
-              <div className="border border-[#deded7] bg-white p-4">
-                <p className="text-sm text-[#5f5f59]">Fixed-price items</p>
-                <p className="mt-2 text-xl font-semibold text-[#111111]">{summary.fixedLineCount}</p>
+                  <div className="flex flex-wrap gap-2.5">
+                    <Button type="submit" size="lg" disabled={loading || summary.lines.length === 0}>
+                      {loading ? "Sending..." : "Request checkout"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      onClick={() => {
+                        clearCart();
+                        setCartEntries([]);
+                      }}
+                    >
+                      Empty cart
+                    </Button>
+                  </div>
+                </form>
               </div>
-              <div className="border border-[#deded7] bg-white p-4">
-                <p className="text-sm text-[#5f5f59]">Quote items</p>
-                <p className="mt-2 text-xl font-semibold text-[#111111]">{summary.quoteLineCount}</p>
-              </div>
-              <div className="border border-[#deded7] bg-white p-4">
-                <p className="text-sm text-[#5f5f59]">Subtotal</p>
-                <p className="mt-2 text-xl font-semibold text-[#111111]">{formatMoney(summary.subtotalCents)}</p>
-              </div>
-            </div>
-          </aside>
-        </section>
-      </div>
-    </main>
+            </Sections>
+          </Container>
+        </Page>
+      </main>
+      <ShopFooter />
+    </div>
   );
 }
