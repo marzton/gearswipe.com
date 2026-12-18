@@ -1,3 +1,5 @@
+export const runtime = "edge";
+
 import { getRuntimeEnv } from "@/db";
 import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
 import { parsePetraFeed } from "@/lib/inventory/petra";
