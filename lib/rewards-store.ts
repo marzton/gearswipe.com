@@ -70,3 +70,19 @@ export async function listRecentRewardSignups(workspace: MailWorkspace) {
     return [];
   }
 }
+
+/** The signed-in person's rewards rows, newest first, for the account page. */
+export async function listRewardSignupsForEmail(email: string) {
+  try {
+    const db = getDb();
+    return await db
+      .select()
+      .from(schema.rewardSignups)
+      .where(eq(schema.rewardSignups.email, email.trim().toLowerCase()))
+      .orderBy(desc(schema.rewardSignups.updatedAt), desc(schema.rewardSignups.id))
+      .limit(5);
+  } catch (error) {
+    if (!isMissingDb(error)) throw error;
+    return [];
+  }
+}
