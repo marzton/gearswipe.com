@@ -17,6 +17,8 @@ import {
 // re-plans from the same file against the live records, so what is written
 // is what the guards allow at that moment, never a stale plan from the page.
 
+export const runtime = "edge";
+
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 type Db = RefreshDb & Parameters<typeof loadListedFromDb>[0];
@@ -41,6 +43,12 @@ export async function GET() {
 export async function POST(request: Request) {
   const authorization = await authorizeOperator();
   if (!authorization.authorized) return operatorApiFailure(authorization);
+  // Applying changes live stock: accept only from this site's own pages, so
+  // another site can't post a form on the operator's behalf.
+  const requestOrigin = request.headers.get("origin");
+  if (!requestOrigin || requestOrigin !== new URL(request.url).origin) {
+    return Response.json({ error: "Request not allowed." }, { status: 403 });
+  }
   const db = getDb();
   if (!db)
     return Response.json(

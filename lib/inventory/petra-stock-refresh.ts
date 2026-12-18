@@ -396,6 +396,8 @@ export function decodePetraBytes(bytes: ArrayBuffer | Uint8Array): string {
 
 export type StockFreshness = {
   listedCount: number;
+  /** Items checkout refuses right now (stock check over the limit, or none). */
+  staleCount: number;
   oldestCheckedAt: number | null;
   /** When checkout starts refusing the oldest item. */
   expiresAt: number | null;
@@ -411,15 +413,23 @@ export function stockFreshness(
   if (rows.length === 0)
     return {
       listedCount: 0,
+      staleCount: 0,
       oldestCheckedAt: null,
       expiresAt: null,
       level: "none",
     };
   const checks = rows.map((r) => r.availability_checked_at);
+  const limitMs = STOCK_CHECK_MAX_AGE_DAYS * DAY_MS;
+  // Checkout judges each item on its own: refused once its check is over the
+  // limit, or when it has none.
+  const staleCount = checks.filter(
+    (c) => c == null || nowMs - Number(c) > limitMs,
+  ).length;
   // An item with no stock check at all can't be bought; treat it as expired.
   if (checks.some((c) => c == null))
     return {
       listedCount: rows.length,
+      staleCount,
       oldestCheckedAt: null,
       expiresAt: null,
       level: "expired",
@@ -435,6 +445,7 @@ export function stockFreshness(
         : "ok";
   return {
     listedCount: rows.length,
+    staleCount,
     oldestCheckedAt: oldest,
     expiresAt,
     level,

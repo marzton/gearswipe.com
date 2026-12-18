@@ -110,7 +110,8 @@ test("sender list takes addresses and @domains, and allows no one when empty", (
 
 test("a message needs Cloudflare's pass for the sender's own domain", () => {
   const from = "data@petra.com";
-  assert.equal(senderAuthenticated(h("mx.cloudflare.net; spf=pass smtp.mailfrom=data@petra.com"), from), true);
+  // SPF covers only the envelope sender, so it no longer counts by itself.
+  assert.equal(senderAuthenticated(h("mx.cloudflare.net; spf=pass smtp.mailfrom=data@petra.com"), from), false);
   assert.equal(senderAuthenticated(h("mx.cloudflare.net; spf=fail smtp.mailfrom=petra.com; dkim=pass header.d=petra.com"), from), true);
   assert.equal(senderAuthenticated(h("mx.cloudflare.net; dmarc=pass header.from=petra.com"), from), true);
   assert.equal(
@@ -124,12 +125,12 @@ test("a message needs Cloudflare's pass for the sender's own domain", () => {
   );
   assert.equal(senderAuthenticated(h("mx.cloudflare.net; dkim=pass header.d=petra.com.attacker.example"), from), false);
   // Results from anyone but Cloudflare are ignored, and only the topmost counts.
-  assert.equal(senderAuthenticated(h("mx.attacker.example; spf=pass smtp.mailfrom=petra.com"), from), false);
+  assert.equal(senderAuthenticated(h("mx.attacker.example; dkim=pass header.d=petra.com"), from), false);
   assert.equal(
     senderAuthenticated(
       [
-        { key: "Authentication-Results", value: "mx.cloudflare.net; spf=fail smtp.mailfrom=petra.com" },
-        { key: "Authentication-Results", value: "mx.cloudflare.net; spf=pass smtp.mailfrom=petra.com" },
+        { key: "Authentication-Results", value: "mx.cloudflare.net; dkim=fail header.d=petra.com" },
+        { key: "Authentication-Results", value: "mx.cloudflare.net; dkim=pass header.d=petra.com" },
       ],
       from,
     ),
@@ -157,6 +158,26 @@ test("an allowed, authenticated email applies the guarded stock refresh", async 
   // Stock check time is the file's own stamp, not the arrival time.
   assert.equal(db.batches[0][0].params[2], FILE_TIME);
   assert.equal(db.batches[0][0].params[3], NOW);
+});
+
+test("an allowed gmail address needs its own signed From, not just any gmail.com pass", async () => {
+  const db = fakeDb([listedFor("PIOTSA2000LB")]);
+  const gmailPass = "Authentication-Results: mx.cloudflare.net; spf=fail smtp.mailfrom=rob@gmail.com; dkim=pass header.d=gmail.com";
+  // Another gmail user signs their own message but spoofs only the envelope.
+  const spoof = await importPetraMail(
+    db,
+    { from: "rob@gmail.com", to: "petra-feed@gearswipe.com", raw: rawMail({ from: "mallory@gmail.com", auth: [gmailPass] }) },
+    { allowedSenders: "rob@gmail.com", now: NOW },
+  );
+  assert.equal(spoof.ok, false);
+  assert.match(spoof.reason, /From address isn't on/);
+  assert.equal(db.batches.length, 0);
+  const real = await importPetraMail(
+    db,
+    { from: "rob@gmail.com", to: "petra-feed@gearswipe.com", raw: rawMail({ from: "Rob <rob@gmail.com>", auth: [gmailPass] }) },
+    { allowedSenders: "rob@gmail.com", now: NOW },
+  );
+  assert.equal(real.ok, true, real.reason);
 });
 
 test("email from an unlisted or unauthenticated sender changes nothing", async () => {

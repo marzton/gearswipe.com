@@ -59,8 +59,11 @@ export default async function AdminStockPage() {
           <>
             <p className="font-medium">{LEVEL_TEXT[freshness.level]}</p>
             <p>Listed Petra items: {freshness.listedCount}</p>
+            <p>Refused by checkout now: {freshness.staleCount}</p>
             <p>Oldest stock check: {formatTime(freshness.oldestCheckedAt)}</p>
-            <p>Checkout stops selling at: {formatTime(freshness.expiresAt)}</p>
+            <p>
+              Oldest item&apos;s check runs out: {formatTime(freshness.expiresAt)}
+            </p>
           </>
         ) : (
           <p>The database isn&apos;t available in this runtime.</p>

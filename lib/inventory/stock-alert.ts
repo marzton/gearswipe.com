@@ -34,12 +34,12 @@ export function buildStockAlertEmail(
   const deadline = formatTime(freshness.expiresAt);
   const subject =
     freshness.level === "expired"
-      ? `GearSwipe: checkout is refusing the ${freshness.listedCount} Petra items`
+      ? `GearSwipe: checkout is refusing ${freshness.staleCount} of ${freshness.listedCount} Petra items`
       : `GearSwipe: Petra stock check runs out ${deadline}`;
   const lead =
     freshness.level === "expired"
-      ? `Checkout stopped selling the ${freshness.listedCount} listed Petra items at ${deadline}, because their stock check is over 7 days old.`
-      : `Checkout stops selling the ${freshness.listedCount} listed Petra items at ${deadline}, when their stock check turns 7 days old.`;
+      ? `Checkout is refusing ${freshness.staleCount} of the ${freshness.listedCount} listed Petra items because their stock check is over 7 days old. The oldest ran out ${deadline}.`
+      : `Checkout starts refusing listed Petra items at ${deadline}, when the oldest of the ${freshness.listedCount} stock checks turns 7 days old.`;
   const text = [
     lead,
     "",

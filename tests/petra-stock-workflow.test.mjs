@@ -124,6 +124,8 @@ test("freshness reports ok, soon and expired against the 7-day limit", () => {
   const expired = stockFreshness(rows, checked + 7 * DAY + 1);
   assert.equal(expired.level, "expired");
   assert.equal(expired.expiresAt, checked + 7 * DAY);
+  // Only the item past the limit counts as refused.
+  assert.equal(stockFreshness(rows, checked + 7 * DAY + 1).staleCount, 1);
   assert.equal(stockFreshness([], checked).level, "none");
   assert.equal(
     stockFreshness([{ availability_checked_at: null }], checked).level,
@@ -148,13 +150,13 @@ test("the alert email names the deadline and the stock page, and stays quiet whe
     "https://gearswipe.com/admin/stock",
   );
   assert.match(soon.subject, /runs out Thu, Dec 17, 10:20 AM EST/);
-  assert.match(soon.text, /9 listed Petra items/);
+  assert.match(soon.text, /oldest of the 9 stock checks/);
   assert.match(soon.text, /https:\/\/gearswipe\.com\/admin\/stock/);
   const expired = buildStockAlertEmail(
     stockFreshness(rows, checked + 8 * DAY),
     "https://gearswipe.com/admin/stock",
   );
-  assert.match(expired.subject, /refusing the 9 Petra items/);
+  assert.match(expired.subject, /refusing 9 of 9 Petra items/);
 });
 
 test("the daily run sends one email to the support route only when needed", async () => {

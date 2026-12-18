@@ -143,12 +143,17 @@ export function isAllowedPetraSender(from: string, allowList: string): boolean {
 const TRUSTED_AUTHSERV = /(^|\.)cloudflare\.net$/i;
 
 /**
- * Whether Cloudflare's own authentication results show that the sender's
- * domain itself was authenticated: SPF passing for that mail-from domain,
- * DKIM passing with a signature from that domain (or its parent), or DMARC
- * passing for it. A pass for some other domain does not count, and only the
- * topmost results header from Cloudflare is read, since a sender can put
- * look-alike headers lower in its own message.
+ * Whether Cloudflare's own authentication results vouch for the message's
+ * From address: a DKIM signature from that address's domain (or its parent)
+ * passed, or DMARC passed for that domain. SPF alone does not count, since it
+ * covers only the envelope sender and not the From address that the sender
+ * list is checked against. A pass for some other domain does not count, and
+ * only the topmost results header from Cloudflare is read, since a sender can
+ * put look-alike headers lower in its own message.
+ *
+ * Mail providers sign only mail their user actually sent from that address,
+ * so for a full-address entry on a shared provider (a gmail.com address, say)
+ * the signed From address is what ties the message to that mailbox.
  *
  * `headers` are the message's headers in order, top first.
  */
@@ -183,7 +188,6 @@ export function senderAuthenticated(
       ]),
     );
     const method = result[1].toLowerCase();
-    if (method === "spf" && sameDomain(props["smtp.mailfrom"])) return true;
     if (method === "dkim" && sameDomain(props["header.d"] ?? props["header.i"])) return true;
     if (method === "dmarc" && sameDomain(props["header.from"])) return true;
   }
@@ -195,10 +199,13 @@ export async function parsePetraMail(
   raw: ArrayBuffer | Uint8Array | string,
 ): Promise<{
   headers: { key: string; value: string }[];
+  /** The message's From address (the header, not the envelope sender). */
+  from: string;
   csv: { name: string; bytes: Uint8Array } | null;
 }> {
   const email = await PostalMime.parse(raw, { attachmentEncoding: "arraybuffer" });
   const headers = (email.headers ?? []).map((h) => ({ key: h.key, value: h.value }));
+  const from = (email.from && "address" in email.from ? email.from.address : "") ?? "";
   for (const attachment of email.attachments ?? []) {
     const name = attachment.filename ?? "";
     const type = (attachment.mimeType ?? "").toLowerCase();
@@ -208,9 +215,9 @@ export async function parsePetraMail(
       typeof content === "string"
         ? new TextEncoder().encode(content)
         : new Uint8Array(content as ArrayBuffer);
-    return { headers, csv: { name: name || "prodlist.csv", bytes } };
+    return { headers, from, csv: { name: name || "prodlist.csv", bytes } };
   }
-  return { headers, csv: null };
+  return { headers, from, csv: null };
 }
 
 /** The first CSV attachment in a raw message, if any. */
@@ -227,23 +234,27 @@ export type IncomingPetraMail = {
   raw: ArrayBuffer | Uint8Array;
 };
 
-/** Email path: checks the sender, finds the CSV and imports it. */
+/**
+ * Email path: the message's From address must be on the sender list and be
+ * vouched for by Cloudflare's DKIM or DMARC result for that address's domain.
+ */
 export async function importPetraMail(
   db: Db,
   message: IncomingPetraMail,
   opts: { allowedSenders?: string; now?: number },
 ): Promise<PetraImportResult> {
-  const source = `email from ${bareAddress(message.from)}`;
   const allowList = opts.allowedSenders ?? DEFAULT_PETRA_FEED_SENDERS;
-  if (!isAllowedPetraSender(message.from, allowList)) {
-    return refused(source, "-", "The sender isn't on the Petra feed sender list (PETRA_FEED_SENDERS).");
-  }
   const parsed = await parsePetraMail(message.raw);
-  if (!senderAuthenticated(parsed.headers, message.from)) {
+  const from = bareAddress(parsed.from || "");
+  const source = `email from ${from || bareAddress(message.from)}`;
+  if (!from || !isAllowedPetraSender(from, allowList)) {
+    return refused(source, "-", "The From address isn't on the Petra feed sender list (PETRA_FEED_SENDERS).");
+  }
+  if (!senderAuthenticated(parsed.headers, from)) {
     return refused(
       source,
       "-",
-      "Cloudflare's checks didn't show the sender's own domain passing SPF, DKIM or DMARC, so the sender can't be trusted.",
+      "Cloudflare's checks didn't show a DKIM or DMARC pass for the From address's domain, so the sender can't be trusted.",
     );
   }
   if (!parsed.csv) return refused(source, "-", "The message has no .csv attachment.");

@@ -98,6 +98,7 @@ export function AdminPetraRefresh() {
         <input
           type="file"
           accept=".csv,text/csv"
+          aria-label="Petra product list (prodlist.csv)"
           disabled={busy}
           onChange={(event) => {
             const next = event.target.files?.[0] ?? null;
