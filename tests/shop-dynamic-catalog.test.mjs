@@ -144,7 +144,8 @@ test("product pages resolve static and listed records, and nothing else", async 
   const { sqlite, db } = createDb();
   const listed = insertRecord(sqlite);
   const hidden = insertRecord(sqlite, { state: "approved" });
-  assert.equal((await findShopProduct(db, "custom-pc-build"))?.id, "custom-pc-build");
+  assert.equal((await findShopProduct(db, "windows-11-pro-key"))?.id, "windows-11-pro-key");
+  assert.equal(await findShopProduct(db, "custom-pc-build"), null);
   assert.equal((await findShopProduct(db, listed.gs_id))?.id, listed.gs_id);
   assert.equal(await findShopProduct(db, hidden.gs_id), null);
   assert.equal(await findShopProduct(db, "yubikey-5-nfc"), null);

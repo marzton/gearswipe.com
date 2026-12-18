@@ -99,8 +99,10 @@ export async function recordDropshipDispute(
                 ELSE ? END,
               stripe_dispute_id = ?,
               updated_at = ?
-        WHERE id = ?`,
+        WHERE stripe_payment_intent = ?`,
     )
+    // Every line paid by this payment (a cart paid in one checkout has
+    // several) carries the dispute; the alert goes out once, for one line.
     .bind(
       dispute.id,
       dispute.id,
@@ -112,7 +114,7 @@ export async function recordDropshipDispute(
       status,
       dispute.id,
       now,
-      order.id,
+      pi,
     )
     .run();
 

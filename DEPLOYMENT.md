@@ -137,6 +137,14 @@ The `wrangler.toml` files are minimal and only specify entry points. All setting
 2. **Triggers**: Set up schedule trigger for email routing (optional)
 3. **Environment Variables**:
    - `ENVIRONMENT` = `production` (or `staging`)
+   - Exception, set in `wrangler.toml` (`[vars]`), not here: the four
+     non-secret auth/mail values — `CLOUDFLARE_ACCESS_AUDIENCE`,
+     `CLOUDFLARE_ACCESS_TEAM_DOMAIN`, `GEARSWIPE_ADMIN_EMAILS`, and
+     `EMAIL_FROM` (`no-reply@gearswipe.com`). Like the `DB` binding (item
+     5), they are version-controlled so `wrangler deploy` always sets
+     them; do not also set them here, or the file values win on deploy.
+     Secrets (`RESEND_API_KEY`, `AUTH_SECRET`, …) are dashboard-only and
+     must never be committed.
 
 4. **Service Bindings**:
    - `ASSETS` → Points to static asset namespace

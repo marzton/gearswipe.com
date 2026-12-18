@@ -36,7 +36,7 @@ test("reads the channel-scoped Store API and keeps only the requested handle", a
     assert.equal(init.redirect, "error");
     return Response.json({ products: [product], count: 1 });
   });
-  assert.deepEqual(result, { products: [{ ...product, variants: ["Medium"] }], more: false });
+  assert.deepEqual(result, { products: [{ ...product, thumbnail: null, variants: ["Medium"] }], more: false });
   const notFound = await fetchMedusaProducts(cfg, { handle: "draft" },
     async () => Response.json({ products: [product], count: 1 }));
   assert.deepEqual(notFound.products, []);

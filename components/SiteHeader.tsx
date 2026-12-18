@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { AccountControls } from "./account-controls";
+import { useCartCount } from "./use-cart-count";
 
+// Journal left the top menu (Rob, Dec 16, 2026) and stays linked from the
+// footer. The custom PC build page was removed (Rob, Dec 18, 2026).
 const NAV_LINKS = [
   { label: "Shop", href: "/shop" },
   { label: "Field Tests", href: "/#field-tests" },
-  { label: "Compare", href: "/#compare" },
-  { label: "Build a PC", href: "/build/custom-pc" },
-  { label: "Journal", href: "/blog" },
+  { label: "Compare", href: "/compare" },
   { label: "Rewards", href: "/rewards" },
 ];
 
@@ -28,6 +30,8 @@ function Mark({ size = 32 }: { size?: number }) {
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const cartCount = useCartCount();
+  const cartLabel = cartCount > 0 ? `Cart (${cartCount})` : "Cart";
 
   return (
     <header className="sticky top-0 z-40 border-b border-[rgba(17,17,17,0.14)] bg-[#F2F0EA]/95 backdrop-blur">
@@ -55,17 +59,27 @@ export function SiteHeader() {
             href="/cart"
             className={`${mono} border border-[#111111] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]`}
           >
-            Cart
+            {cartLabel}
           </Link>
+          <AccountControls />
         </div>
 
+        <div className="flex items-center gap-2 lg:hidden">
+        {/* On phones the cart stays one tap away, outside the menu. */}
+        <Link
+          href="/cart"
+          aria-label={cartCount > 0 ? `Cart, ${cartCount} items` : "Cart"}
+          className={`${mono} flex h-10 items-center border border-[#111111] px-3 text-[11px] font-semibold uppercase tracking-[0.08em]`}
+        >
+          {cartLabel}
+        </Link>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-controls="gs-mobile-nav"
           aria-label={open ? "Close menu" : "Open menu"}
-          className="flex h-10 w-10 flex-none items-center justify-center border border-[#111111] lg:hidden"
+          className="flex h-10 w-10 flex-none items-center justify-center border border-[#111111]"
         >
           <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
             {open ? (
@@ -82,6 +96,7 @@ export function SiteHeader() {
             )}
           </svg>
         </button>
+        </div>
       </div>
 
       {open ? (
@@ -100,8 +115,11 @@ export function SiteHeader() {
             ))}
             <li>
               <Link href="/cart" onClick={() => setOpen(false)} className="block text-[#FF5A1F]">
-                Cart
+                {cartLabel}
               </Link>
+            </li>
+            <li>
+              <AccountControls layout="stack" onNavigate={() => setOpen(false)} />
             </li>
           </ul>
         </nav>

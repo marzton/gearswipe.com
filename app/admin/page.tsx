@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/Header';
+import { pilotOrigin } from '@/lib/ad-pilot/rules';
 
 interface DashboardStats {
   fieldTests: number;
@@ -15,8 +16,10 @@ interface DashboardStats {
 export default function AdminDashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showAdPilot, setShowAdPilot] = useState(false);
 
   useEffect(() => {
+    setShowAdPilot(window.location.origin === pilotOrigin);
     async function loadStats() {
       try {
         const [fieldTests, products, comparisons, subscribers] = await Promise.all([
@@ -88,6 +91,9 @@ export default function AdminDashboard() {
               <section className="gs-admin-card">
                 <h2>MANAGEMENT</h2>
                 <nav className="gs-admin-nav">
+                  {showAdPilot && (
+                    <Link href="/ad-pilot" className="gs-admin-link">Ad Studio pilot →</Link>
+                  )}
                   <Link href="/admin/store" className="gs-admin-link">
                     Store →
                   </Link>
