@@ -1,13 +1,48 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
 import { findShopProduct } from "../../../lib/shop-catalog";
+import {
+  productJsonLd,
+  productMetaDescription,
+  productPageUrl,
+  serializeJsonLd,
+} from "../../../lib/product-structured-data";
 import { SiteHeader } from "../../../components/SiteHeader";
 import { SiteFooter } from "../../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
+
+type ShopProductParams = { params: Promise<{ slug: string }> };
+
+/**
+ * Per-product title, description and canonical URL, so each product page
+ * no longer shares the site-wide title (lib/product-structured-data.ts).
+ */
+export async function generateMetadata({ params }: ShopProductParams): Promise<Metadata> {
+  const { slug } = await params;
+  const product = await findShopProduct(getRuntimeEnv()?.DB as unknown as D1Like | undefined, slug);
+  if (!product) return { title: "Product not found" };
+
+  const url = productPageUrl(product);
+  const description = productMetaDescription(product);
+  return {
+    title: product.name,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      type: "website",
+      url,
+      title: product.name,
+      description,
+      siteName: "GearSwipe",
+      ...(product.imageUrl ? { images: [new URL(product.imageUrl, url).toString()] } : {}),
+    },
+  };
+}
 
 /**
  * Shared object page for the public store catalog, rendered from catalog
@@ -17,17 +52,18 @@ export const dynamic = "force-dynamic";
  * (lib/store-catalog.ts `previewStoreProducts`) are not public and return
  * 404 until they are cleared and promoted.
  */
-export default async function ShopProductPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
+export default async function ShopProductPage({ params }: ShopProductParams) {
   const { slug } = await params;
   const product = await findShopProduct(getRuntimeEnv()?.DB as unknown as D1Like | undefined, slug);
   if (!product) notFound();
 
   return (
     <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+      <script
+        type="application/ld+json"
+        // Escaped by serializeJsonLd so catalog text cannot end the element.
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(productJsonLd(product)) }}
+      />
       <SiteHeader />
       <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
         <div className="flex justify-end py-4">
