@@ -197,11 +197,14 @@ async function handleDropshipEvent(
   if (result.paymentWarning) {
     console.error("Dropship payment does not match the order:", result.order.id, result.paymentWarning);
   }
+  // A cart paid in one Stripe Checkout gets one owner notice and one
+  // receipt, listing every line; the lead line holds the sent-once claims.
   const owner = await sendOperatorOrderNotice(db, result.order, send, {
     adminOrdersUrl: `${origin}/admin/orders`,
     paymentWarning: result.paymentWarning ?? null,
+    lines: result.lines,
   }).catch(() => "failed" as const);
-  const buyer = await sendBuyerConfirmation(db, result.order, send, mail).catch(
+  const buyer = await sendBuyerConfirmation(db, result.order, send, { ...mail, lines: result.lines }).catch(
     () => "failed" as const,
   );
   return Response.json({ ok: true, received: true, dropship: "paid", email: { owner, buyer } });
