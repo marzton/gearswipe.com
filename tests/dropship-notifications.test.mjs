@@ -25,6 +25,7 @@ const migrations = [
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
   "0017_dropship_order_tax.sql",
+  "0018_dropship_checkout_groups.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -349,4 +350,39 @@ test("a taxed order's receipt shows price, sales tax and the total paid", () => 
   const untaxed = buildBuyerConfirmationEmail(makeOrder({ livemode: 1, amount_cents: 25000 }), SITE);
   assert.doesNotMatch(untaxed.text, /Sales tax/);
   assert.match(untaxed.text, /Amount paid: \$250\.00/);
+});
+
+test("a cart order sends one owner notice and one receipt listing every item", async () => {
+  const lead = makeOrder({ checkout_id: "dsc_mail", product_name: "Pioneer head unit", amount_cents: 25000, tax_cents: 2000, total_cents: 27000, quantity: 1 });
+  const second = makeOrder({
+    checkout_id: "dsc_mail",
+    stripe_session_id: null,
+    product_name: "HiBoost 15K Smart Link Signal Booster",
+    source_sku: "HIBOOST15K",
+    amount_cents: 30000,
+    tax_cents: 2400,
+    total_cents: 32400,
+    quantity: 1,
+  });
+  const lines = [lead, second];
+
+  const owner = buildOperatorOrderEmail(lead, { adminOrdersUrl: "https://gearswipe.com/admin/orders", lines });
+  assert.match(owner.subject, /\(2 items\)/);
+  assert.match(owner.text, /- Pioneer head unit \(supplier SKU PIOSKU\d+\): \$250\.00/);
+  assert.match(owner.text, /- HiBoost 15K Smart Link Signal Booster \(supplier SKU HIBOOST15K\): \$300\.00/);
+  assert.match(owner.text, /Amount paid: \$594\.00/);
+  assert.match(owner.text, /Sales tax collected \(included above\): \$44\.00/);
+
+  const buyer = buildBuyerConfirmationEmail(lead, { siteOrigin: "https://gearswipe.com", supportEmail: "support@gearswipe.com", lines });
+  assert.match(buyer.text, /Items:\n- Pioneer head unit: \$250\.00\n- HiBoost 15K Smart Link Signal Booster: \$300\.00/);
+  assert.match(buyer.text, /Amount paid: \$594\.00/);
+  assert.match(buyer.text, /FCC notice for signal boosters/);
+  assert.match(buyer.text, new RegExp(`session_id=${lead.stripe_session_id}`));
+
+  const cancelled = buildCancelledEmail(lead, { refunded: true, siteOrigin: "https://gearswipe.com", supportEmail: "support@gearswipe.com", lines });
+  assert.match(cancelled.text, /for Pioneer head unit and HiBoost 15K Smart Link Signal Booster has been cancelled/);
+  assert.match(cancelled.text, /refunded \$594\.00/);
+  const one = buildCancelledEmail(second, { refunded: true, siteOrigin: "https://gearswipe.com", supportEmail: "support@gearswipe.com" });
+  assert.match(one.text, /HiBoost 15K Smart Link Signal Booster from your order .* has been cancelled/);
+  assert.match(one.text, /refunded \$324\.00/);
 });

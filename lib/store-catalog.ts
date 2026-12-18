@@ -42,18 +42,6 @@ export type StoreProduct = {
 
 export const storeProducts: StoreProduct[] = [
   {
-    id: "custom-pc-build",
-    name: "Custom PC Build",
-    category: "Configured systems",
-    priceLabel: "Quote on request",
-    priceCents: null,
-    description:
-      "Choose gaming, CAD, or workstation intent and we’ll turn it into a clean build path with compatibility checks.",
-    actionLabel: "Request a build quote",
-    actionType: "quote",
-    badge: "Build",
-  },
-  {
     id: "windows-11-pro-key",
     name: "Windows 11 Pro Key",
     category: "Digital delivery",
@@ -391,11 +379,6 @@ export const storeCollections = [
     title: "Fixed-price inventory",
     copy:
       "Standard products move through normal add-to-cart checkout with clear pricing and quick delivery.",
-  },
-  {
-    title: "Configured products",
-    copy:
-      "Custom PC builds and quoted bundles move through inquiry, review, and approval instead of a fake price tag.",
   },
   {
     title: "Rights-aware assets",

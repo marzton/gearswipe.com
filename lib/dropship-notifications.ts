@@ -313,10 +313,55 @@ function taxLine(order: { tax_cents?: number | null; currency: string }): string
 }
 
 
+/**
+ * Totals for an order paid in one Stripe Checkout: every line's price, tax
+ * and amount paid summed. A single-item order is its own one line.
+ */
+export function orderTotals(lines: Array<{ amount_cents: number; tax_cents?: number | null; total_cents?: number | null }>): {
+  amount_cents: number;
+  tax_cents: number | null;
+  total_cents: number;
+} {
+  const amount = lines.reduce((sum, line) => sum + line.amount_cents, 0);
+  const taxed = lines.some((line) => typeof line.tax_cents === "number");
+  const tax = lines.reduce((sum, line) => sum + (typeof line.tax_cents === "number" ? line.tax_cents : 0), 0);
+  return {
+    amount_cents: amount,
+    tax_cents: taxed ? tax : null,
+    total_cents: lines.reduce((sum, line) => sum + paidCents(line), 0),
+  };
+}
+
+/** The lines to list: the given lines of a cart order, or the order alone. */
+function orderLines(
+  order: DropshipNotificationOrder,
+  lines: DropshipNotificationOrder[] | undefined,
+): DropshipNotificationOrder[] {
+  return lines && lines.length > 1 ? lines : [order];
+}
+
+function itemListText(lines: DropshipNotificationOrder[], withSku: boolean): string[] {
+  return lines.map(
+    (line) =>
+      `- ${line.product_name}${withSku ? ` (supplier SKU ${line.source_sku})` : ""}: ${formatMoney(line.amount_cents, line.currency)}`,
+  );
+}
+
+function itemListHtml(lines: DropshipNotificationOrder[], withSku: boolean): string {
+  return lines
+    .map(
+      (line) =>
+        `${escapeHtml(line.product_name)}${withSku ? ` (supplier SKU ${escapeHtml(line.source_sku)})` : ""}: ${escapeHtml(formatMoney(line.amount_cents, line.currency))}`,
+    )
+    .join("<br>");
+}
+
 export function buildOperatorOrderEmail(
   order: DropshipNotificationOrder,
-  opts: { adminOrdersUrl: string; paymentWarning?: string | null },
+  opts: { adminOrdersUrl: string; paymentWarning?: string | null; lines?: DropshipNotificationOrder[] },
 ): BuiltEmail {
+  const lines = orderLines(order, opts.lines);
+  if (lines.length > 1) return buildOperatorCartOrderEmail(order, lines, opts);
   const warning = opts.paymentWarning?.trim() || null;
   const num = orderNumber(order);
   const banner = isTestOrder(order) ? OPERATOR_TEST_BANNER : null;
@@ -374,10 +419,73 @@ export function buildOperatorOrderEmail(
   return { subject, html, text };
 }
 
+function buildOperatorCartOrderEmail(
+  order: DropshipNotificationOrder,
+  lines: DropshipNotificationOrder[],
+  opts: { adminOrdersUrl: string; paymentWarning?: string | null },
+): BuiltEmail {
+  const warning = opts.paymentWarning?.trim() || null;
+  const num = orderNumber(order);
+  const banner = isTestOrder(order) ? OPERATOR_TEST_BANNER : null;
+  const providers = [...new Set(lines.map((line) => line.source_provider))].join(", ");
+  const totals = orderTotals(lines);
+  const paid = formatMoney(totals.total_cents, order.currency);
+  const tax = totals.tax_cents && totals.tax_cents > 0 ? formatMoney(totals.tax_cents, order.currency) : null;
+  const shipTo = shipToLines(order, true);
+  const shipToOrNone = shipTo.length ? shipTo : ["(no shipping address recorded)"];
+  const session = order.stripe_session_id ?? "unknown";
+
+  const subject = subjectFor(order, `Paid order ${num} (${lines.length} items): place with ${providers}`);
+
+  const text = textBlock(banner, [
+    ...(warning ? [`CHECK BEFORE PLACING: ${warning}`, ""] : []),
+    `Order ${num} is paid and needs to be placed with ${providers}. It has ${lines.length} items, all shipping to one address.`,
+    "",
+    `Order number: ${num}`,
+    "Items (one unit each):",
+    ...itemListText(lines, true),
+    `Amount paid: ${paid}`,
+    ...(tax ? [`Sales tax collected (included above): ${tax}`] : []),
+    `Buyer email: ${order.buyer_email ?? "(none)"}`,
+    `Stripe session: ${session}`,
+    "",
+    "Ship to:",
+    ...shipToOrNone,
+    "",
+    `Each item is its own line on the orders admin, so you can record its supplier reference and tracking: ${opts.adminOrdersUrl}`,
+  ]);
+
+  const html = htmlLayout(
+    banner,
+    [
+      ...(warning ? [p(`<strong>Check before placing:</strong> ${escapeHtml(warning)}`)] : []),
+      p(
+        `Order <strong>${escapeHtml(num)}</strong> is paid and needs to be placed with ${escapeHtml(providers)}. It has ${lines.length} items, all shipping to one address.`,
+      ),
+      table([
+        ["Order number", escapeHtml(num)],
+        ["Items (one unit each)", itemListHtml(lines, true)],
+        ["Amount paid", escapeHtml(paid)],
+        ...(tax ? ([["Sales tax collected (included above)", escapeHtml(tax)]] as Array<[string, string]>) : []),
+        ["Buyer email", escapeHtml(order.buyer_email ?? "(none)")],
+        ["Stripe session", escapeHtml(session)],
+        ["Ship to", linesHtml(shipToOrNone)],
+      ]),
+      p(
+        `Each item is its own line in ${link(opts.adminOrdersUrl, "the orders admin")}, so you can record its supplier reference and tracking.`,
+      ),
+    ].join(""),
+  );
+
+  return { subject, html, text };
+}
+
 export function buildBuyerConfirmationEmail(
   order: DropshipNotificationOrder,
-  opts: { siteOrigin: string; supportEmail: string },
+  opts: { siteOrigin: string; supportEmail: string; lines?: DropshipNotificationOrder[] },
 ): BuiltEmail {
+  const lines = orderLines(order, opts.lines);
+  if (lines.length > 1) return buildBuyerCartConfirmationEmail(order, lines, opts);
   const num = orderNumber(order);
   const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
   const paid = formatMoney(paidCents(order), order.currency);
@@ -423,6 +531,81 @@ export function buildBuyerConfirmationEmail(
     ...(tax
       ? ([
           ["Item price", escapeHtml(formatMoney(order.amount_cents, order.currency))],
+          ["Sales tax", escapeHtml(tax)],
+        ] as Array<[string, string]>)
+      : []),
+    ["Amount paid", escapeHtml(paid)],
+  ];
+  if (shipTo.length) rows.push(["Shipping to", linesHtml(shipTo)]);
+
+  const html = htmlLayout(
+    banner,
+    [
+      p(escapeHtml(greeting)),
+      p("Thanks for your order. Here's your receipt."),
+      table(rows),
+      p(escapeHtml(shipsLine)),
+      booster
+        ? `<div style="${NOTICE_STYLE}"><p style="margin:0 0 6px;font-weight:bold;">FCC notice for signal boosters</p><p style="margin:0;">${escapeHtml(FCC_SIGNAL_BOOSTER_ADVISORY)}</p></div>`
+        : "",
+      receiptUrl ? p(link(receiptUrl, "View your order")) : "",
+      supportLineHtml(opts.supportEmail),
+      p("GearSwipe"),
+    ].join(""),
+  );
+
+  return { subject, html, text };
+}
+
+function buildBuyerCartConfirmationEmail(
+  order: DropshipNotificationOrder,
+  lines: DropshipNotificationOrder[],
+  opts: { siteOrigin: string; supportEmail: string },
+): BuiltEmail {
+  const num = orderNumber(order);
+  const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
+  const totals = orderTotals(lines);
+  const paid = formatMoney(totals.total_cents, order.currency);
+  const tax = totals.tax_cents && totals.tax_cents > 0 ? formatMoney(totals.tax_cents, order.currency) : null;
+  const shipTo = shipToLines(order, false);
+  const name = firstName(order);
+  const greeting = name ? `Hi ${name},` : "Hi,";
+  const receiptUrl = order.stripe_session_id
+    ? `${trimOrigin(opts.siteOrigin)}/shop/checkout/success?session_id=${encodeURIComponent(order.stripe_session_id)}`
+    : null;
+  const shipsLine =
+    "Your items ship directly from our supplier's warehouse. We'll email you tracking as each one is on its way.";
+  const booster = lines.some((line) => isSignalBooster(line.product_name));
+
+  const subject = subjectFor(order, `Your GearSwipe order ${num}`);
+
+  const text = textBlock(banner, [
+    greeting,
+    "",
+    "Thanks for your order. Here's your receipt.",
+    "",
+    `Order number: ${num}`,
+    "Items:",
+    ...itemListText(lines, false),
+    ...(tax ? [`Items total: ${formatMoney(totals.amount_cents, order.currency)}`, `Sales tax: ${tax}`] : []),
+    `Amount paid: ${paid}`,
+    ...(shipTo.length ? ["", "Shipping to:", ...shipTo] : []),
+    "",
+    shipsLine,
+    ...(booster ? ["", "FCC notice for signal boosters:", FCC_SIGNAL_BOOSTER_ADVISORY] : []),
+    ...(receiptUrl ? ["", `View your order: ${receiptUrl}`] : []),
+    "",
+    supportLineText(opts.supportEmail),
+    "",
+    "GearSwipe",
+  ]);
+
+  const rows: Array<[string, string]> = [
+    ["Order number", escapeHtml(num)],
+    ["Items", itemListHtml(lines, false)],
+    ...(tax
+      ? ([
+          ["Items total", escapeHtml(formatMoney(totals.amount_cents, order.currency))],
           ["Sales tax", escapeHtml(tax)],
         ] as Array<[string, string]>)
       : []),
@@ -507,17 +690,32 @@ export function buildShippedEmail(
 
 export function buildCancelledEmail(
   order: DropshipNotificationOrder,
-  opts: { refunded: boolean; siteOrigin: string; supportEmail: string },
+  opts: {
+    refunded: boolean;
+    siteOrigin: string;
+    supportEmail: string;
+    /** Lines cancelled together from one cart order; one email covers them all. */
+    lines?: DropshipNotificationOrder[];
+  },
 ): BuiltEmail {
+  const lines = orderLines(order, opts.lines);
   const num = orderNumber(order);
   const banner = isTestOrder(order) ? BUYER_TEST_BANNER : null;
   const name = firstName(order);
   const greeting = name ? `Hi ${name},` : "Hi,";
-  const paid = formatMoney(paidCents(order), order.currency);
+  const paid = formatMoney(orderTotals(lines).total_cents, order.currency);
 
   const subject = subjectFor(order, `Your GearSwipe order ${num} has been cancelled`);
 
-  const intro = `We're sorry: your order ${num} for ${order.product_name} has been cancelled.`;
+  const itemNames = lines.map((line) => line.product_name);
+  const items =
+    itemNames.length === 1
+      ? itemNames[0]
+      : `${itemNames.slice(0, -1).join(", ")} and ${itemNames[itemNames.length - 1]}`;
+  const intro =
+    lines.length > 1 || !order.checkout_id
+      ? `We're sorry: your order ${num} for ${items} has been cancelled.`
+      : `We're sorry: ${items} from your order ${num} has been cancelled.`;
   const moneyLines = opts.refunded
     ? [
         `We've refunded ${paid} to your original payment method.`,
@@ -865,7 +1063,13 @@ export async function sendOperatorOrderNotice(
   db: D1Like,
   order: DropshipNotificationOrder,
   send: MailSender,
-  opts: { adminOrdersUrl: string; paymentWarning?: string | null; now?: number },
+  opts: {
+    adminOrdersUrl: string;
+    paymentWarning?: string | null;
+    /** Every line of a cart order, lead first; the email lists them all. */
+    lines?: DropshipNotificationOrder[];
+    now?: number;
+  },
 ): Promise<NotificationResult> {
   const route = resolveMailRoute("Gearswipe", "support");
   if (!route.to.length) return "no_recipient";
@@ -883,7 +1087,13 @@ export async function sendBuyerConfirmation(
   db: D1Like,
   order: DropshipNotificationOrder,
   send: MailSender,
-  opts: { siteOrigin: string; supportEmail: string; now?: number },
+  opts: {
+    siteOrigin: string;
+    supportEmail: string;
+    /** Every line of a cart order, lead first; the receipt lists them all. */
+    lines?: DropshipNotificationOrder[];
+    now?: number;
+  },
 ): Promise<NotificationResult> {
   const to = buyerAddress(order);
   if (!to) return "no_recipient";
@@ -917,7 +1127,13 @@ export async function sendBuyerCancelled(
   db: D1Like,
   order: DropshipNotificationOrder,
   send: MailSender,
-  opts: { refunded: boolean; siteOrigin: string; supportEmail: string; now?: number },
+  opts: {
+    refunded: boolean;
+    siteOrigin: string;
+    supportEmail: string;
+    lines?: DropshipNotificationOrder[];
+    now?: number;
+  },
 ): Promise<NotificationResult> {
   const to = buyerAddress(order);
   if (!to) return "no_recipient";
