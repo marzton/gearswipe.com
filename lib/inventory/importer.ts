@@ -143,6 +143,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
 
   const flagCounts: Record<string, number> = {};
   const skipped: string[] = [];
+  let olderThanStored = 0;
   const seenSourceIds = new Set<string>();
   let duplicateRowsInFeed = 0;
   let proposalsDeduped = 0;
@@ -259,6 +260,19 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
       }
 
       const changes = diffRecord(existing, row);
+      // A file older than the stored stock check can't change the record: its
+      // values would sit under the newer check time and pass checkout as
+      // fresh. Nor is it filed for review, since it is already superseded.
+      if (
+        changes.length > 0 &&
+        existing.availabilityCheckedAt != null &&
+        existing.availabilityCheckedAt > checkedAt
+      ) {
+        run.rowsSkipped += 1;
+        skipped.push(row.sourceEvidenceRef);
+        olderThanStored += 1;
+        continue;
+      }
       // Retrieval-metadata refresh: the one change an import may always make.
       const patch: Partial<InventoryRecord> = {
         sourcePayloadHash: row.sourcePayloadHash,
@@ -348,7 +362,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
     run.finishedAt = now;
     // sourceCheckedAt: when the feed's data was true. The stock refresh
     // compares pending proposals by this, not by when the import ran.
-    run.detail = { flagCounts, skipped, duplicateRowsInFeed, proposalsDeduped, sourceCheckedAt: checkedAt };
+    run.detail = { flagCounts, skipped, duplicateRowsInFeed, proposalsDeduped, olderThanStored, sourceCheckedAt: checkedAt };
     await store.finishRun(runId, run);
   } catch (error) {
     // Never strand a run at "running": record it failed — with the

@@ -172,6 +172,22 @@ test("re-importing an older file never moves a newer stock check backwards", asy
   }
 });
 
+test("an older file's changed values never land under a newer stock check", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, { ...importOptions(feed.rows, T1), checkedAt: T2 });
+    const [first] = feed.rows;
+    const older = feed.rows.map((r) => (r === first ? { ...r, qtyOnHand: (r.qtyOnHand ?? 0) + 7 } : r));
+    const run = await importFeed(store, { ...importOptions(older, T2 + 1000), checkedAt: T1 });
+    const record = await store.getRecordBySourceKey(PETRA_PROVIDER, first.sourceId);
+    assert.equal(record.qtyOnHand, first.qtyOnHand);
+    assert.equal(record.availabilityCheckedAt, T2);
+    assert.equal(run.rowsSkipped >= 1, true);
+  } finally {
+    close();
+  }
+});
+
 test("an older file can neither clear nor set a newer file's missing marker", async () => {
   const { store, close } = freshStore();
   try {
