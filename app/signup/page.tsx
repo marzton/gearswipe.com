@@ -1,7 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { SiteHeader } from "../../components/SiteHeader";
+import { SiteFooter } from "../../components/SiteFooter";
 import { TurnstileField } from "../../components/turnstile-field";
 
 export default function SignupPage() {
@@ -70,20 +71,12 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
-      <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
-            Gearswipe
-          </Link>
-          <Link href="/rewards" className="border border-[#deded7] px-3 py-2 text-sm">
-            Rewards
-          </Link>
-        </header>
-
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#fbfbf8] text-[#111111]">
+      <SiteHeader />
+      <div className="mx-auto w-full max-w-4xl px-4 py-4 sm:px-6 lg:px-8">
         <section className="grid gap-6 py-10 lg:grid-cols-[0.95fr_1.05fr]">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Sign up</p>
+            <p className="text-xs uppercase tracking-[0.42em] text-gs-label">Sign up</p>
             <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">
               Create a clean rewards account.
             </h1>
@@ -102,8 +95,9 @@ export default function SignupPage() {
                 <span className="text-sm text-[#44443f]">Name</span>
                 <input
                   name="name"
+                  autoComplete="name"
                   required
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                  className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                   placeholder="Your name"
                 />
               </label>
@@ -112,8 +106,9 @@ export default function SignupPage() {
                 <input
                   name="email"
                   type="email"
+                  autoComplete="email"
                   required
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                  className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                   placeholder="you@example.com"
                 />
               </label>
@@ -121,7 +116,7 @@ export default function SignupPage() {
                 <span className="text-sm text-[#44443f]">Primary interest</span>
                 <input
                   name="interest"
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                  className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                   placeholder="Builds, keys, security, parts..."
                 />
               </label>
@@ -175,6 +170,7 @@ export default function SignupPage() {
           )}
         </section>
       </div>
+      <SiteFooter />
     </main>
   );
 }

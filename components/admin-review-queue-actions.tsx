@@ -102,7 +102,7 @@ export function AdminReviewQueueActions({ gsId, title, state, dropshipEligible, 
     <div className="space-y-2">
       {approving ? (
         <div className="flex items-center gap-1.5">
-          <span className="text-xs text-[#7a7a74]">$</span>
+          <span className="text-xs text-gs-label">$</span>
           <input
             type="number"
             step="0.01"

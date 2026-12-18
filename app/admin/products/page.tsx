@@ -46,13 +46,13 @@ const TAG_LABELS: Record<MerchandisingTag, { label: string; className: string }>
 };
 
 function TagBadges({ tags }: { tags: MerchandisingTag[] }) {
-  if (tags.length === 0) return <span className="text-xs text-[#8b8d8f]">—</span>;
+  if (tags.length === 0) return <span className="text-xs text-gs-muted">—</span>;
   return (
     <div className="flex flex-wrap gap-1">
       {tags.map((tag) => (
         <span
           key={tag}
-          className={`rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.08em] ${TAG_LABELS[tag].className}`}
+          className={`rounded-sm px-1.5 py-0.5 text-xs font-medium uppercase tracking-[0.08em] ${TAG_LABELS[tag].className}`}
         >
           {TAG_LABELS[tag].label}
         </span>
@@ -72,7 +72,7 @@ function RowImage({ row }: { row: ReviewQueueRow }) {
         href={row.sourceUrl}
         target="_blank"
         rel="noreferrer"
-        className="flex h-12 w-12 items-center justify-center border border-dashed border-[#deded7] text-[9px] uppercase text-[#8b8d8f] hover:border-[#111111] hover:text-[#111111]"
+        className="flex h-12 w-12 items-center justify-center border border-dashed border-[#deded7] text-xs uppercase text-gs-muted hover:border-[#111111] hover:text-[#111111]"
         title="View source evidence image — not yet listed, so it isn't served from GearSwipe's own storage"
       >
         Source ↗
@@ -115,7 +115,7 @@ export default async function ProductsPage() {
           Supplier intake → review → approval → Medusa draft → list, per docs/INVENTORY-MANAGER-PLAN.md.
           Nothing here reaches Medusa or /shop without an explicit operator step at each stage.
         </p>
-        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs uppercase tracking-[0.1em] text-[#8b8d8f]">
+        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs uppercase tracking-[0.1em] text-gs-muted">
           {Object.entries(STATE_LABELS).map(([state, label]) =>
             counts[state] ? (
               <span key={state}>
@@ -165,7 +165,7 @@ export default async function ProductsPage() {
                       {description ? (
                         <p className="mt-0.5 line-clamp-2 text-xs text-[#5f5f59]">{description}</p>
                       ) : null}
-                      <p className="mt-0.5 text-xs text-[#8b8d8f]">
+                      <p className="mt-0.5 text-xs text-gs-muted">
                         {row.sourceProvider} · {row.sourceId}
                         {row.category ? ` · ${row.category}` : ""}
                       </p>
@@ -175,17 +175,17 @@ export default async function ProductsPage() {
                     </td>
                     <td className="p-2">
                       {STATE_LABELS[row.state] ?? row.state}
-                      <span className="block text-xs text-[#8b8d8f]">
+                      <span className="block text-xs text-gs-muted">
                         since {formatDate(row.stateChangedAt)}
                       </span>
                       {row.medusaProductId ? (
-                        <span className="block text-xs text-[#8b8d8f]">Medusa: {row.medusaProductId}</span>
+                        <span className="block text-xs text-gs-muted">Medusa: {row.medusaProductId}</span>
                       ) : null}
                     </td>
                     <td className="p-2 text-right">{formatCents(row.dealerCostCents)}</td>
                     <td className="p-2 text-right">
                       {formatCents(row.msrpCents)}
-                      <span className="block text-xs text-[#8b8d8f]">{formatCents(row.mapCents)}</span>
+                      <span className="block text-xs text-gs-muted">{formatCents(row.mapCents)}</span>
                     </td>
                     <td className="p-2 text-right">{formatCents(row.approvedSellingPriceCents)}</td>
                     <td className="p-2 text-right">
@@ -198,7 +198,7 @@ export default async function ProductsPage() {
                     </td>
                     <td className="p-2 text-right">
                       {row.signals.unitsSold7d}
-                      <span className="block text-xs text-[#8b8d8f]">{row.signals.salesRatio7d.toFixed(2)}/day</span>
+                      <span className="block text-xs text-gs-muted">{row.signals.salesRatio7d.toFixed(2)}/day</span>
                     </td>
                     <td className="p-2 text-right">{formatCents(row.signals.pnlCents7d)}</td>
                     <td className="p-2 text-right">{formatCents(row.signals.pnlCentsAllTime)}</td>

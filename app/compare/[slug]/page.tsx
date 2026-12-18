@@ -72,7 +72,7 @@ export default function ComparisonDetailPage({ params }: { params: { slug: strin
   return (
     <>
       <SiteHeader />
-      <article className="gs-comparison-detail">
+      <main id="main-content" tabIndex={-1} className="gs-comparison-detail">
       <div className="gs-container">
         <header className="gs-article-header">
           <h1 className="gs-article-title">{comparison.title}</h1>
@@ -211,7 +211,7 @@ export default function ComparisonDetailPage({ params }: { params: { slug: strin
           line-height: 1.6;
         }
       `}</style>
-      </article>
+      </main>
       <SiteFooter />
     </>
   );

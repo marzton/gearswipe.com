@@ -23,7 +23,7 @@ import { TurnstileField } from "./turnstile-field";
 
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
-    <p className="text-[11px] uppercase tracking-[0.42em] text-gs-muted">
+    <p className="text-xs uppercase tracking-[0.42em] text-gs-muted">
       {children}
     </p>
   );
@@ -134,7 +134,8 @@ export function ContactForm() {
             <span className="text-sm text-[#44443f]">Name</span>
             <input
               name="name"
-              className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
+              autoComplete="name"
+              className="border border-[#dcdcd6] px-3 py-3 text-base text-gs-ink outline-none transition focus:border-gs-ink"
               placeholder="Your name"
             />
           </label>
@@ -143,7 +144,8 @@ export function ContactForm() {
             <input
               name="email"
               type="email"
-              className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
+              autoComplete="email"
+              className="border border-[#dcdcd6] px-3 py-3 text-base text-gs-ink outline-none transition focus:border-gs-ink"
               placeholder="you@example.com"
             />
           </label>
@@ -153,7 +155,7 @@ export function ContactForm() {
           <span className="text-sm text-[#44443f]">Company</span>
           <input
             name="company"
-            className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
+            className="border border-[#dcdcd6] px-3 py-3 text-base text-gs-ink outline-none transition focus:border-gs-ink"
             placeholder="Optional"
           />
         </label>
@@ -162,7 +164,7 @@ export function ContactForm() {
           <span className="text-sm text-[#44443f]">Subject</span>
           <input
             name="subject"
-            className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
+            className="border border-[#dcdcd6] px-3 py-3 text-base text-gs-ink outline-none transition focus:border-gs-ink"
             placeholder="Product question, quote, vendor partnership..."
           />
         </label>
@@ -172,7 +174,7 @@ export function ContactForm() {
           <textarea
             name="message"
             rows={5}
-            className="border border-[#dcdcd6] px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
+            className="border border-[#dcdcd6] px-3 py-3 text-base text-gs-ink outline-none transition focus:border-gs-ink"
             placeholder="Tell us what you need..."
           />
         </label>
@@ -249,7 +251,9 @@ export function SubscribeForm() {
         <input
           name="email"
           type="email"
-          className="border border-[#dcdcd6] bg-white px-3 py-3 text-[15px] text-gs-ink outline-none transition focus:border-gs-ink"
+          autoComplete="email"
+          aria-label="Email address"
+          className="border border-[#dcdcd6] bg-white px-3 py-3 text-base text-gs-ink outline-none transition focus:border-gs-ink"
           placeholder="Email address"
         />
         <button

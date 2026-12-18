@@ -30,7 +30,7 @@ export function SiteFooter() {
             <p className={`${display} text-xl font-bold uppercase tracking-[-0.01em]`}>
               GearSwipe
             </p>
-            <p className="mt-3 max-w-[42ch] text-sm leading-[1.6] text-[#8B8D8F]">
+            <p className="mt-3 max-w-[42ch] text-sm leading-[1.6] text-gs-muted">
               Find it. Test it. Keep what lasts.
             </p>
           </div>
@@ -39,15 +39,15 @@ export function SiteFooter() {
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-6">
           <div
-            className={`${mono} flex flex-wrap gap-x-6 gap-y-2 text-[11px] uppercase tracking-[0.06em]`}
+            className={`${mono} flex flex-wrap gap-x-6 gap-y-2 text-[13px] uppercase tracking-[0.06em]`}
           >
             {FOOTER_LINKS.map((link) => (
-              <Link key={link.href} href={link.href} className="transition hover:text-[#FF5A1F]">
+              <Link key={link.href} href={link.href} className="transition hover:text-gs-accent-text">
                 {link.label}
               </Link>
             ))}
           </div>
-          <p className={`${mono} text-[10px] uppercase tracking-[0.06em] text-[#8B8D8F]`}>
+          <p className={`${mono} text-xs uppercase tracking-[0.06em] text-gs-muted`}>
             © {new Date().getFullYear()} GearSwipe — Quality survives the swipe.
           </p>
         </div>

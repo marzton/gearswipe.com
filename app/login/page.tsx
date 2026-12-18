@@ -24,7 +24,7 @@ export default async function LoginPage({
   if (session.authenticated) redirect(returnTo);
 
   return (
-    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#F2F0EA] text-[#111111]">
       <SiteHeader />
       <section className="mx-auto w-full max-w-md px-6 py-16">
         <LoginPanel session={session} returnTo={returnTo} />

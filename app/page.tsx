@@ -29,7 +29,7 @@ const PRIMARY_BUTTON =
 
 const SECONDARY_BUTTON =
   `${mono} border border-[#111111] px-6 py-4 text-xs font-semibold uppercase tracking-[0.09em] ` +
-  "text-[#111111] transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]";
+  "text-[#111111] transition hover:border-[#FF5A1F] hover:text-gs-accent-text";
 
 /** Diagonal-hatched placeholder standing in for unshot product photography. */
 function Plate({
@@ -52,16 +52,20 @@ function Plate({
   return (
     <div
       style={style}
+      role="img"
+      aria-label={caption ? `${figure} — ${caption}` : figure}
       className={`relative border ${LINE} transition group-hover:saturate-[1.15] ${className ?? ""}`}
     >
       <span
-        className={`${mono} absolute left-4 top-4 bg-[#F2F0EA] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FF5A1F]`}
+        aria-hidden="true"
+        className={`${mono} absolute left-4 top-4 bg-[#F2F0EA] px-2 py-1 text-xs font-semibold uppercase tracking-[0.08em] text-gs-accent-text`}
       >
         {figure}
       </span>
       {caption ? (
         <span
-          className={`${mono} absolute bottom-4 left-4 bg-[#F2F0EA] px-2 py-1 text-[10px] uppercase tracking-[0.06em] text-[#111111]`}
+          aria-hidden="true"
+          className={`${mono} absolute bottom-4 left-4 bg-[#F2F0EA] px-2 py-1 text-xs uppercase tracking-[0.06em] text-[#111111]`}
         >
           {caption}
         </span>
@@ -79,8 +83,8 @@ function Eyebrow({
 }) {
   return (
     <p
-      className={`${mono} text-[11px] font-semibold uppercase tracking-[0.12em] ${
-        tone === "orange" ? "text-[#FF5A1F]" : "text-[#8B8D8F]"
+      className={`${mono} text-xs font-semibold uppercase tracking-[0.12em] ${
+        tone === "orange" ? "text-gs-accent-text" : "text-gs-muted"
       }`}
     >
       {children}
@@ -96,7 +100,7 @@ function SpecRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex items-center justify-between bg-[#F2F0EA] px-5 py-3.5">
       <span
-        className={`${mono} text-[10px] uppercase tracking-[0.1em] text-[#8B8D8F]`}
+        className={`${mono} text-xs uppercase tracking-[0.1em] text-gs-muted`}
       >
         {label}
       </span>
@@ -137,7 +141,7 @@ export default async function HomePage() {
   );
 
   return (
-    <main className={`${body} min-h-screen bg-[#F2F0EA] text-[#111111]`}>
+    <main id="main-content" tabIndex={-1} className={`${body} min-h-screen bg-[#F2F0EA] text-[#111111]`}>
       <SiteHeader />
 
       <section className="px-6 pt-16 sm:px-12">
@@ -203,12 +207,12 @@ export default async function HomePage() {
             </p>
             <div className={`${mono} mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs`}>
               <span>Black Voyage</span>
-              <span className="text-[#8B8D8F]">·</span>
+              <span className="text-gs-muted">·</span>
               <span>AirVault</span>
-              <span className="text-[#8B8D8F]">·</span>
+              <span className="text-gs-muted">·</span>
               <span>Commodity Amazon alternative</span>
             </div>
-            <p className={`${mono} mt-5 text-xs uppercase tracking-[0.04em] text-[#8B8D8F]`}>
+            <p className={`${mono} mt-5 text-xs uppercase tracking-[0.04em] text-gs-muted`}>
               Barcelona → Ibiza → Paris → Dublin
             </p>
             <a href="#field-tests" className={`${PRIMARY_BUTTON} mt-7 inline-block`}>
@@ -218,7 +222,7 @@ export default async function HomePage() {
 
           <div className="border border-[#111111] bg-[#F2F0EA]">
             <div className={`border-b ${LINE} px-5 py-4`}>
-              <p className={`${mono} text-[11px] uppercase tracking-[0.1em] text-[#8B8D8F]`}>
+              <p className={`${mono} text-xs uppercase tracking-[0.1em] text-gs-muted`}>
                 Field test
               </p>
               <p className={`${display} mt-0.5 text-lg font-semibold uppercase tracking-[0.01em]`}>
@@ -229,7 +233,7 @@ export default async function HomePage() {
               <SpecRow
                 label="Status"
                 value={
-                  <span className="inline-flex items-center gap-2 font-semibold uppercase tracking-[0.08em] text-[#FF5A1F]">
+                  <span className="inline-flex items-center gap-2 font-semibold uppercase tracking-[0.08em] text-gs-accent-text">
                     <span className="inline-block h-[7px] w-[7px] rounded-full bg-[#FF5A1F]" />
                     In progress
                   </span>
@@ -256,18 +260,18 @@ export default async function HomePage() {
                 href={item.href}
                 className={`group flex items-center gap-6 border-b ${LINE} px-1 py-5 transition hover:bg-[rgba(17,17,17,0.045)]`}
               >
-                <span className={`${mono} w-7 flex-none text-[13px] text-[#FF5A1F]`}>
+                <span className={`${mono} w-7 flex-none text-[13px] text-gs-accent-text`}>
                   {item.rank}
                 </span>
                 <span
                   className={`${display} flex-1 text-[22px] font-semibold uppercase tracking-[-0.005em] ${
-                    item.pending ? "text-[#8B8D8F]" : "text-[#111111]"
+                    item.pending ? "text-gs-muted" : "text-[#111111]"
                   }`}
                 >
                   {item.name}
                 </span>
                 <span
-                  className={`${mono} hidden text-[11px] uppercase tracking-[0.08em] text-[#8B8D8F] sm:block`}
+                  className={`${mono} hidden text-xs uppercase tracking-[0.08em] text-gs-muted sm:block`}
                 >
                   {item.kind}
                 </span>
@@ -283,7 +287,7 @@ export default async function HomePage() {
         <div className="mx-auto max-w-[1240px]">
           <div className="mb-9 flex flex-wrap items-end justify-between gap-6">
             <Eyebrow>Worth owning</Eyebrow>
-            <p className="max-w-[30ch] text-sm leading-[1.5] text-[#8B8D8F] sm:text-right">
+            <p className="max-w-[30ch] text-sm leading-[1.5] text-gs-muted sm:text-right">
               Not sponsored placement.
               <br />
               Products we would actually buy.
@@ -295,11 +299,11 @@ export default async function HomePage() {
               <a key={category.title} href={category.href} className="group block">
                 <Plate className="h-[200px]" gradient={category.gradient} figure={category.figure} />
                 <p
-                  className={`${display} mt-3.5 text-base font-semibold uppercase tracking-[0.02em] transition group-hover:text-[#FF5A1F]`}
+                  className={`${display} mt-3.5 text-base font-semibold uppercase tracking-[0.02em] transition group-hover:text-gs-accent-text`}
                 >
                   {category.title}
                 </p>
-                <p className="mt-1.5 text-[13px] leading-[1.5] text-[#8B8D8F]">
+                <p className="mt-1.5 text-[13px] leading-[1.5] text-gs-muted">
                   {category.copy}
                 </p>
               </a>
@@ -327,7 +331,7 @@ export default async function HomePage() {
               corrected leather. The manufacturing decisions that actually
               determine whether something lasts.
             </p>
-            <p className={`${mono} mt-6 text-[11px] uppercase tracking-[0.04em] text-[#8B8D8F]`}>
+            <p className={`${mono} mt-6 text-xs uppercase tracking-[0.04em] text-gs-muted`}>
               Materials <span className="text-[rgba(17,17,17,0.14)]">/</span> Stitching{" "}
               <span className="text-[rgba(17,17,17,0.14)]">/</span> Hardware{" "}
               <span className="text-[rgba(17,17,17,0.14)]">/</span> Warranty{" "}
@@ -386,7 +390,7 @@ export default async function HomePage() {
           >
             {METHOD_STEPS.map((step, index) => (
               <div key={step} className="bg-[#F2F0EA] px-5 py-6">
-                <span className={`${mono} block text-[13px] text-[#FF5A1F]`}>
+                <span className={`${mono} block text-[13px] text-gs-accent-text`}>
                   {String(index + 1).padStart(2, "0")}
                 </span>
                 <span
@@ -399,7 +403,7 @@ export default async function HomePage() {
             <div className="flex items-center bg-[rgba(17,17,17,0.045)] px-5 py-6">
               <a
                 href="#review-policy"
-                className={`${mono} text-[11px] font-semibold uppercase tracking-[0.08em] transition hover:text-[#FF5A1F]`}
+                className={`${mono} text-xs font-semibold uppercase tracking-[0.08em] transition hover:text-gs-accent-text`}
               >
                 Our review policy →
               </a>

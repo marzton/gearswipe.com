@@ -24,7 +24,7 @@ export default function NotFound() {
         </header>
 
         <section className="flex flex-1 flex-col items-start justify-center py-16">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.28em] text-[#ff5a1f]">
+          <span className="text-xs font-semibold uppercase tracking-[0.28em] text-gs-accent-text">
             404 — Page not found
           </span>
           <h1 className="mt-4 text-4xl font-semibold tracking-[-0.05em]">
@@ -37,11 +37,11 @@ export default function NotFound() {
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
               href="/shop"
-              className="bg-[#ff5a1f] px-4 py-2 text-sm font-medium text-white"
+              className="bg-[#ff5a1f] px-4 py-3 text-sm font-medium text-[#111111]"
             >
               Browse the shop
             </Link>
-            <Link href="/" className="border border-gs-hairline px-4 py-2 text-sm">
+            <Link href="/" className="border border-gs-hairline px-4 py-3 text-sm">
               Go home
             </Link>
           </div>
