@@ -104,7 +104,7 @@ export async function importPetraFile(
 
   const listed = await loadListedFromDb(db);
   const plan = planStockRefresh(feed.rows, listed, checkedAt, now);
-  const { applied, skipped } = await applyStockRefresh(db, plan.updates, checkedAt, now);
+  const { applied, skipped } = await applyStockRefresh(db, plan.updates, checkedAt, now, plan.held.length);
   const after = stockFreshness(await loadListedFromDb(db), now);
   return {
     ok: true,

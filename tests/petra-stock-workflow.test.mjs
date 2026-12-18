@@ -9,6 +9,7 @@ import {
   loadListedFromDb,
   planStockRefresh,
   REFRESH_UPDATE_SQL,
+  RECORD_REFRESH_RUN_SQL,
   stockFreshness,
 } from "../lib/inventory/petra-stock-refresh.ts";
 import {
@@ -93,8 +94,11 @@ test("apply runs one guarded UPDATE per refreshed item in a single batch", async
     FILE_TIME + 1000,
   );
   assert.equal(db.batches.length, 1);
-  assert.equal(db.batches[0].length, 2);
-  for (const statement of db.batches[0]) {
+  // Two guarded updates, then the record of this file's time.
+  assert.equal(db.batches[0].length, 3);
+  assert.equal(db.batches[0][2].sql, RECORD_REFRESH_RUN_SQL);
+  assert.match(String(db.batches[0][2].params.at(-1)), /"sourceCheckedAt":/);
+  for (const statement of db.batches[0].slice(0, 2)) {
     assert.equal(statement.sql, REFRESH_UPDATE_SQL);
     // Guards: gs_id, source_id, approved price, stored hash, missing marker, older check.
     assert.equal(statement.params.length, 14);
@@ -106,10 +110,13 @@ test("apply runs one guarded UPDATE per refreshed item in a single batch", async
   assert.deepEqual(result.skipped, ["HBSF20G5SIOT"]);
 });
 
-test("apply with nothing to update returns without an empty batch", async () => {
+test("apply with every item held still records the file's time", async () => {
   const db = fakeDb([]);
-  assert.deepEqual(await applyStockRefresh(db, [], FILE_TIME, FILE_TIME), { applied: [], skipped: [] });
-  assert.equal(db.batches.length, 0);
+  assert.deepEqual(await applyStockRefresh(db, [], FILE_TIME, FILE_TIME, 3), { applied: [], skipped: [] });
+  assert.equal(db.batches.length, 1);
+  assert.equal(db.batches[0].length, 1);
+  assert.equal(db.batches[0][0].sql, RECORD_REFRESH_RUN_SQL);
+  assert.match(String(db.batches[0][0].params.at(-1)), /"held":3/);
 });
 
 test("freshness reports ok, soon and expired against the 7-day limit", () => {

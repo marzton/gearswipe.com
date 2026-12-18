@@ -59,7 +59,10 @@ test("refreshes stock only, with the new check time, for listed items in the fil
   );
   assert.equal(held.length, 0);
   assert.equal(updates.length, 2);
-  sql.forEach((statement, i) => {
+  // The last statement records this file's time for the ordering guards.
+  assert.equal(sql.length, 3);
+  assert.match(sql[2], /^INSERT OR IGNORE INTO inventory_import_runs .*'stock-refresh', 'completed'/);
+  sql.slice(0, 2).forEach((statement, i) => {
     const cut = statement.indexOf(" WHERE ");
     const [setPart, wherePart] = [statement.slice(0, cut), statement.slice(cut + 7)];
     assert.match(
@@ -336,6 +339,33 @@ test("refresh SQL made before a newer full import changes nothing when run after
   db.exec("DELETE FROM inventory_import_runs");
   const onTime = db.prepare(REFRESH_UPDATE_SQL).run(...refreshParams(updates[0], NOW, NOW + 3000));
   assert.equal(onTime.changes, 1);
+  db.close();
+});
+
+test("a refresh that held everything still blocks an older file afterwards", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const { RECORD_REFRESH_RUN_SQL, refreshRunParams, LISTED_FOR_REFRESH_SQL } = await import(
+    "../lib/inventory/petra-stock-refresh.ts"
+  );
+  const db = new DatabaseSync(":memory:");
+  // The real tables, from the migration.
+  db.exec(readFileSync(new URL("../migrations/0011_inventory_manager.sql", import.meta.url), "utf8"));
+  const record = listedFor("PIOTSA2000LB", { availability_checked_at: NOW - 8 * 24 * 60 * 60 * 1000 });
+  db.prepare(
+    `INSERT INTO inventory_records (gs_id, source_provider, source_id, source_title, source_evidence_ref,
+      source_payload_hash, source_license_attribution, retrieved_at, normalization_version, confidence,
+      dealer_cost_cents, qty_on_hand, approved_selling_price_cents, availability_checked_at, state, state_changed_at)
+     VALUES (?, 'petra', ?, 't', 'ev', ?, 'petra', 1, 'v', 'high', ?, 1, ?, ?, 'listed', 1)`,
+  ).run(record.gs_id, record.source_id, record.source_payload_hash, record.dealer_cost_cents,
+    record.approved_selling_price_cents, record.availability_checked_at);
+  // A newer file was applied but held every item (say, a cost rise).
+  db.prepare(RECORD_REFRESH_RUN_SQL).run(...refreshRunParams(NOW + 1000, NOW + 2000, 0, 1));
+  const listed = loadListed(db.prepare(LISTED_FOR_REFRESH_SQL).all().map((r) => ({ ...r })));
+  assert.equal(listed[0].newest_import_at, NOW + 1000);
+  const older = planStockRefresh(FEED.rows, listed, NOW);
+  assert.equal(older.updates.length, 0);
+  assert.match(older.held[0].reason, /newer Petra file/);
   db.close();
 });
 

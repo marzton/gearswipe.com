@@ -245,6 +245,32 @@ const sqlLiteral = (value: string | number | null) =>
       ? String(value)
       : `'${value.replace(/'/g, "''")}'`;
 
+/**
+ * Records that a Petra file of this time was applied as a stock refresh,
+ * held items included. The newest-import guards read this table, so a later
+ * refresh with an older file can't undo what this one saw, such as a cost rise
+ * that held an item.
+ */
+export const RECORD_REFRESH_RUN_SQL =
+  "INSERT OR IGNORE INTO inventory_import_runs (id, source_provider, source_ref, status, started_at, " +
+  "finished_at, rows_seen, rows_changed, detail_json) VALUES (?, 'petra', 'stock-refresh', 'completed', ?, ?, ?, ?, ?)";
+
+export function refreshRunParams(
+  now: number,
+  retrievedAt: number,
+  updateCount: number,
+  heldCount: number,
+): (string | number | null)[] {
+  return [
+    `stock_refresh_${now}_${retrievedAt}`,
+    retrievedAt,
+    retrievedAt,
+    updateCount + heldCount,
+    updateCount,
+    JSON.stringify({ kind: "stock-refresh", sourceCheckedAt: now, held: heldCount }),
+  ];
+}
+
 /** The same UPDATE with values inlined, for an operator to read and run by hand. */
 export function inlineSql(params: (string | number | null)[]): string {
   let i = 0;
@@ -382,6 +408,12 @@ export function planStockRefresh(
   }
 
   const sql = updates.map((u) => inlineSql(refreshParams(u, now, retrievedAt)));
+  // Ran last, so it never blocks this file's own updates.
+  {
+    const params = refreshRunParams(now, retrievedAt, updates.length, held.length);
+    let i = 0;
+    sql.push(`${RECORD_REFRESH_RUN_SQL.replace(/\?/g, () => sqlLiteral(params[i++]))};`);
+  }
   return { updates, held, sql };
 }
 
@@ -416,18 +448,27 @@ export async function applyStockRefresh(
   updates: RefreshUpdate[],
   now: number,
   retrievedAt: number,
+  heldCount = 0,
 ): Promise<{ applied: string[]; skipped: string[] }> {
-  // D1 rejects an empty batch; a file that changes nothing is a normal result.
-  if (updates.length === 0) return { applied: [], skipped: [] };
   const statements = updates.map((u) =>
     db.prepare(REFRESH_UPDATE_SQL).bind(...refreshParams(u, now, retrievedAt)),
   );
+  // Recorded even when every item was held: the file's time is what stops an
+  // older file from undoing what this one saw. Last, so it can't block the
+  // updates above (D1 runs a batch in order, all or nothing).
+  statements.push(
+    db.prepare(RECORD_REFRESH_RUN_SQL).bind(...refreshRunParams(now, retrievedAt, updates.length, heldCount)),
+  );
   const results = db.batch
     ? await db.batch(statements)
-    : await Promise.all(statements.map((s) => s.run()));
+    : await (async () => {
+        const out = [];
+        for (const s of statements) out.push(await s.run());
+        return out;
+      })();
   const applied: string[] = [];
   const skipped: string[] = [];
-  results.forEach((result, i) => {
+  results.slice(0, updates.length).forEach((result, i) => {
     ((result.meta?.changes ?? 0) > 0 ? applied : skipped).push(
       updates[i].record.source_id,
     );

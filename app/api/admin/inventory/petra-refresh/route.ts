@@ -150,6 +150,7 @@ export async function POST(request: Request) {
     plan.updates,
     checkedAt,
     retrievedAt,
+    plan.held.length,
   );
   console.log(
     `petra stock refresh by ${authorization.identity.email}: ${result.applied.length} applied, ` +
