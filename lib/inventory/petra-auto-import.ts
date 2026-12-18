@@ -201,6 +201,25 @@ export function senderAuthenticated(
   return false;
 }
 
+/** Most MIME parts a feed message may have; more is refused unparsed. */
+export const MAX_FEED_MAIL_PARTS = 50;
+
+/**
+ * Counts lines that could be MIME boundaries ("--" at a line start) without
+ * decoding the message, so a flat tree of thousands of parts is refused
+ * before the parser builds them.
+ */
+export function boundaryLineCount(raw: Uint8Array, stopAfter: number): number {
+  let count = 0;
+  for (let i = 0; i + 2 < raw.length; i += 1) {
+    if (raw[i] === 0x0a && raw[i + 1] === 0x2d && raw[i + 2] === 0x2d) {
+      count += 1;
+      if (count > stopAfter) break;
+    }
+  }
+  return count;
+}
+
 /** Parses a raw message: its headers in order and its first CSV attachment. */
 export async function parsePetraMail(
   raw: ArrayBuffer | Uint8Array | string,
@@ -251,7 +270,14 @@ export async function importPetraMail(
   opts: { allowedSenders?: string; now?: number },
 ): Promise<PetraImportResult> {
   const allowList = opts.allowedSenders ?? DEFAULT_PETRA_FEED_SENDERS;
-  const parsed = await parsePetraMail(message.raw);
+  const rawBytes = message.raw instanceof Uint8Array ? message.raw : new Uint8Array(message.raw);
+  if (boundaryLineCount(rawBytes, MAX_FEED_MAIL_PARTS * 2) > MAX_FEED_MAIL_PARTS * 2) {
+    return {
+      ...refused(`email from ${bareAddress(message.from)}`, "-", "The message has too many parts to read."),
+      untrustedSender: true,
+    };
+  }
+  const parsed = await parsePetraMail(rawBytes);
   const from = bareAddress(parsed.from || "");
   const source = `email from ${from || bareAddress(message.from)}`;
   if (!from || !isAllowedPetraSender(from, allowList)) {

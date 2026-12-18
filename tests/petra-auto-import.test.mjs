@@ -288,3 +288,13 @@ test("summary email says what changed, or why a file was refused", () => {
   assert.match(applied.text, /Updated A: 1 → 5/);
   assert.match(applied.text, /Held B: MAP above price/);
 });
+
+test("a message with thousands of MIME parts is refused before parsing", async () => {
+  const db = fakeDb([listedFor("PIOTSA2000LB")]);
+  const parts = Array.from({ length: 500 }, () => "--B\r\nContent-Type: text/plain\r\n\r\nx").join("\r\n");
+  const raw = Buffer.from(`From: data@petra.com\r\nContent-Type: multipart/mixed; boundary="B"\r\n\r\n${parts}\r\n--B--\r\n`);
+  const result = await importPetraMail(db, { from: "data@petra.com", to: "petra-feed@gearswipe.com", raw }, { now: NOW });
+  assert.match(result.reason, /too many parts/);
+  assert.equal(result.untrustedSender, true);
+  assert.equal(db.batches.length, 0);
+});

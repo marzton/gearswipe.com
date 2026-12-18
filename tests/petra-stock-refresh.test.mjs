@@ -288,3 +288,13 @@ test("pending proposals are dated by their feed's own time, so the same file sti
   assert.equal(olderFile.updates.length, 0);
   db.close();
 });
+
+test("holds an item whose Petra quantity is unreadable instead of marking it sold out", () => {
+  const record = listedFor("PIOTSA2000LB");
+  const rows = FEED.rows.map((r) =>
+    r.sourceId === "PIOTSA2000LB" ? { ...r, qtyOnHand: 0, normalizationFlags: ["qty_unreadable"] } : r,
+  );
+  const { updates, held } = planStockRefresh(rows, [record], NOW);
+  assert.equal(updates.length, 0);
+  assert.match(held[0].reason, /quantity .* unreadable/);
+});

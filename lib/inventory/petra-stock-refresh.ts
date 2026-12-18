@@ -295,6 +295,12 @@ export function planStockRefresh(
       });
       continue;
     }
+    // An unreadable quantity is not a sold-out reading: refreshing it would
+    // mark the item out of stock with a newer check that blocks good files.
+    if (row.normalizationFlags?.includes("qty_unreadable")) {
+      held.push({ record, reason: "Petra's quantity for it is unreadable in this file" });
+      continue;
+    }
     const price = record.approved_selling_price_cents;
     const cost = row.dealerCostCents;
     if (cost === null || !Number.isFinite(cost) || cost <= 0) {
