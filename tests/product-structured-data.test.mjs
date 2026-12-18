@@ -192,8 +192,9 @@ test("a dropship product is in stock only while its stock check is fresh", async
   const check = (id) => resolveOfferAvailability(db, { id, actionType: "dropship" }, { ...TEST_STRIPE, now });
   assert.equal(await check("inv_fresh"), "InStock");
   assert.equal(await check("inv_stale"), "OutOfStock");
-  assert.equal(await check("inv_empty"), "OutOfStock");
-  assert.equal(await check("inv_missing"), "OutOfStock");
+  // A record that no longer passes the dropship gates can't be verified.
+  assert.equal(await check("inv_empty"), null);
+  assert.equal(await check("inv_missing"), null);
 });
 
 test("a license-key product is in stock only while an unreserved key remains", async () => {

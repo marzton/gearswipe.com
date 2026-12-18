@@ -58,7 +58,9 @@ export async function resolveOfferAvailability(
   try {
     if (product.actionType === "dropship") {
       const record = await findDropshipProduct(db, product.id);
-      if (!record) return "OutOfStock";
+      // No row passing the dropship gates (a separate read from the page's
+      // catalog lookup): availability can't be verified, so no Offer.
+      if (!record) return null;
       if (now - record.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
         return "OutOfStock";
       }
