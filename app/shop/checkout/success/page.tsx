@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatMoney, removeFromCart } from "../../../../lib/cart";
+import { trackOrderCompleted } from "../../../../lib/zaraz-ecommerce";
 import { Price } from "../../../../components/product/price";
 import { ShopFooter, ShopNav } from "../../../../components/shop-chrome";
 import { buttonClasses } from "../../../../components/ui/button";
@@ -32,11 +33,29 @@ type OrderState =
  * shop chrome, layout primitives, and the mono price treatment.
  * Order polling and delivery behavior is unchanged.
  */
+const SESSION_KEY = "gearswipe-checkout-session";
+
 export default function CheckoutSuccessPage() {
   const [state, setState] = useState<OrderState>({ phase: "loading" });
 
   useEffect(() => {
-    const sessionId = new URLSearchParams(window.location.search).get("session_id");
+    // Take the Stripe session id out of the address bar once it is read, so
+    // analytics tags never see it; keep it for a refresh of this tab.
+    let sessionId = new URLSearchParams(window.location.search).get("session_id");
+    if (sessionId) {
+      try {
+        window.sessionStorage.setItem(SESSION_KEY, sessionId);
+      } catch {
+        // Storage blocked: a refresh will ask for the receipt link again.
+      }
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    } else {
+      try {
+        sessionId = window.sessionStorage.getItem(SESSION_KEY);
+      } catch {
+        sessionId = null;
+      }
+    }
     if (!sessionId) {
       setState({ phase: "error", message: "This page needs the session_id from your Stripe receipt." });
       return;
@@ -81,6 +100,17 @@ export default function CheckoutSuccessPage() {
               ? data.order.status !== "pending"
               : data.order.status === "fulfilled" || data.order.status === "fulfillment_failed";
           if (settled) {
+            if (kind === "dropship") {
+              trackOrderCompleted({
+                number: data.order.number,
+                testMode: data.order.testMode,
+                status: data.order.status,
+                amountCents: data.order.amountCents,
+                productId: data.order.productId,
+                productName: data.order.productName,
+                items: data.order.items,
+              });
+            }
             setState({
               phase: "ready",
               kind,
