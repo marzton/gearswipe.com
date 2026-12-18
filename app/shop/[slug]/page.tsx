@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
@@ -5,12 +6,46 @@ import { StickyBuyBar } from "../../../components/sticky-buy-bar";
 import { DropshipCheckoutProvider } from "../../../components/use-dropship-checkout";
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
+import { resolveOfferAvailability } from "../../../lib/product-offer-availability";
 import { findShopProduct } from "../../../lib/shop-catalog";
+import {
+  productJsonLd,
+  productMetaDescription,
+  productPageUrl,
+  serializeJsonLd,
+} from "../../../lib/product-structured-data";
 import { SiteHeader } from "../../../components/SiteHeader";
 import { SiteFooter } from "../../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
 
+type ShopProductParams = { params: Promise<{ slug: string }> };
+
+/**
+ * Per-product title, description and canonical URL, so each product page
+ * no longer shares the site-wide title (lib/product-structured-data.ts).
+ */
+export async function generateMetadata({ params }: ShopProductParams): Promise<Metadata> {
+  const { slug } = await params;
+  const product = await findShopProduct(getRuntimeEnv()?.DB as unknown as D1Like | undefined, slug);
+  if (!product) return { title: "Product not found" };
+
+  const url = productPageUrl(product);
+  const description = productMetaDescription(product);
+  return {
+    title: product.name,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      type: "website",
+      url,
+      title: product.name,
+      description,
+      siteName: "GearSwipe",
+      ...(product.imageUrl ? { images: [new URL(product.imageUrl, url).toString()] } : {}),
+    },
+  };
+}
 const BUY_BOX_ID = "buy-box";
 const BUY_ACTION_ID = "buy-box-action";
 
@@ -22,14 +57,12 @@ const BUY_ACTION_ID = "buy-box-action";
  * (lib/store-catalog.ts `previewStoreProducts`) are not public and return
  * 404 until they are cleared and promoted.
  */
-export default async function ShopProductPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
+export default async function ShopProductPage({ params }: ShopProductParams) {
   const { slug } = await params;
-  const product = await findShopProduct(getRuntimeEnv()?.DB as unknown as D1Like | undefined, slug);
+  const db = getRuntimeEnv()?.DB as unknown as D1Like | undefined;
+  const product = await findShopProduct(db, slug);
   if (!product) notFound();
+  const offerAvailability = await resolveOfferAvailability(db, product);
 
   const related = storeProducts
     .filter((candidate) => candidate.id !== product.id)
@@ -38,6 +71,11 @@ export default async function ShopProductPage({
 
   return (
     <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+      <script
+        type="application/ld+json"
+        // Escaped by serializeJsonLd so catalog text cannot end the element.
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(productJsonLd(product, offerAvailability)) }}
+      />
       <SiteHeader />
       <DropshipCheckoutProvider productId={product.id}>
         <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
