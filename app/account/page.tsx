@@ -38,7 +38,7 @@ export default async function AccountPage() {
           </div>
           <div>
             <dt className={`${mono} text-[10px] uppercase tracking-[0.1em] text-[rgba(17,17,17,0.6)]`}>Access</dt>
-            <dd className="mt-1">{session.isAdmin ? "Administrator" : "Customer"}</dd>
+            <dd className="mt-1">{session.role === "admin" ? "Administrator" : "Customer"}</dd>
           </div>
           <div>
             <dt className={`${mono} text-[10px] uppercase tracking-[0.1em] text-[rgba(17,17,17,0.6)]`}>Rewards points</dt>

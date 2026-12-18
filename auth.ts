@@ -65,7 +65,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (user) {
         token.name = user.name ?? token.name;
         token.email = user.email ?? token.email;
-        token.role = user.role === "admin" || isAdminEmail(user.email) ? "admin" : "user";
+        // Everyone who signs in with Google is a customer. "admin" here only matters to the local-development
+        // operator fallback; production admin access always needs Cloudflare Access (see lib/operator-auth.ts).
+        token.role = user.role === "admin" || isAdminEmail(user.email) ? "admin" : "customer";
       }
       return token;
     },
@@ -73,7 +75,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (session.user) {
         session.user.name = token.name ?? session.user.name;
         session.user.email = token.email ?? session.user.email;
-        session.user.role = token.role === "admin" ? "admin" : "user";
+        session.user.role = token.role === "admin" ? "admin" : "customer";
       }
       return session;
     },
