@@ -48,6 +48,9 @@ test("every shop card's image and name open the item's own page", () => {
   const links = catalog.match(/<Link href=\{`\/shop\/\$\{encodeURIComponent\(product\.id\)\}`\}/g) ?? [];
   assert.equal(links.length, 2);
   assert.doesNotMatch(catalog, /product\.actionType === "dropship" \? \(\s*<Link/);
+  // The image link is a real link for keyboard and screen-reader users too.
+  assert.doesNotMatch(catalog, /tabIndex=\{-1\} aria-hidden="true"/);
+  assert.match(catalog, /alt=\{product\.name\}/);
 });
 
 test("the custom PC build page and its links are gone", () => {

@@ -248,7 +248,13 @@ export default function CartPage() {
                     </ul>
                     <div className="flex items-baseline justify-between gap-4 border-t border-border pt-3">
                       <span className="text-sm text-muted-foreground">Subtotal</span>
-                      <Price label={formatMoney(gearSubtotalCents)} />
+                      <Price
+                        label={
+                          gearLines.every((line) => line.priceCents !== null)
+                            ? formatMoney(gearSubtotalCents)
+                            : "Confirmed at checkout"
+                        }
+                      />
                     </div>
                     <Button
                       type="button"

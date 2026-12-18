@@ -625,6 +625,11 @@ test("Buy now's cart check uses checkout's gates and reserves nothing", async ()
 
   await assert.rejects(checkDropshipBuyable(db, stale.gs_id, { now: NOW }), (e) => e.code === "stock_check_stale");
   await assert.rejects(checkDropshipBuyable(db, hidden.gs_id, { now: NOW }), (e) => e.code === "unknown_product");
+  const empty = insertRecord(sqlite, { qty_on_hand: 0 });
+  await assert.rejects(
+    checkDropshipBuyable(db, empty.gs_id, { now: NOW }),
+    (e) => e.code === "sold_out" && e.message === `${empty.gs_title} is sold out.`,
+  );
 
   // The one unit is held by an open checkout: the cart check says sold out.
   await createDropshipCheckoutSession({ db, stripe: fakeStripe(), gsId: ok.gs_id, origin: "https://g.example", now: NOW });

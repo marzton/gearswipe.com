@@ -567,6 +567,20 @@ export async function checkDropshipBuyable(
   const now = input.now ?? Date.now();
   const product = await findDropshipProduct(db, gsId);
   if (!product) {
+    // A listed item whose supplier stock ran out fails the listing gate;
+    // tell the shopper it's sold out rather than unavailable.
+    const empty = GS_ID_PATTERN.test(gsId)
+      ? await db
+          .prepare(
+            "SELECT gs_title, source_title FROM inventory_records WHERE gs_id = ? AND state = 'listed' AND qty_on_hand <= 0",
+          )
+          .bind(gsId)
+          .first<{ gs_title: string | null; source_title: string }>()
+      : null;
+    if (empty) {
+      const name = (empty.gs_title ?? "").trim() || empty.source_title;
+      throw new DropshipCheckoutError("sold_out", `${name} is sold out.`);
+    }
     throw new DropshipCheckoutError("unknown_product", "This item isn't available to buy right now.");
   }
   if (now - product.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {

@@ -219,11 +219,11 @@ export function StorefrontCatalog({
 
       {product.imageUrl ? (
         // The image and the name both open the item's own product page.
-        <Link href={`/shop/${encodeURIComponent(product.id)}`} className="mt-4 block" tabIndex={-1} aria-hidden="true">
+        <Link href={`/shop/${encodeURIComponent(product.id)}`} className="mt-4 block">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={product.imageUrl}
-            alt=""
+            alt={product.name}
             loading="lazy"
             className="aspect-square w-full border border-[#ededeb] object-cover"
           />
