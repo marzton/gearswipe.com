@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import { DROPSHIP_STOCK_MAX_AGE_DAYS } from "../lib/dropship-checkout.ts";
+import {
+  DROPSHIP_STOCK_MAX_AGE_DAYS,
+  findDropshipProduct,
+  reserveDropshipOrder,
+} from "../lib/dropship-checkout.ts";
 import { createOrder, insertLicenseKeys } from "../lib/license-pool.ts";
 import { resolveOfferAvailability } from "../lib/product-offer-availability.ts";
 
@@ -104,6 +108,11 @@ const availabilityMigrations = [
   "0010_stripe_checkout.sql",
   "0011_inventory_manager.sql",
   "0012_inventory_external_purchase_url.sql",
+  "0013_dropship_orders.sql",
+  "0014_dropship_order_notifications.sql",
+  "0015_dropship_order_ops.sql",
+  "0016_dropship_hold_owner.sql",
+  "0017_dropship_order_tax.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 function createDb() {
@@ -177,7 +186,7 @@ test("a dropship product is in stock only while its stock check is fresh", async
   insertListed(sqlite, "inv_stale", now - (DROPSHIP_STOCK_MAX_AGE_DAYS + 1) * DAY);
   insertListed(sqlite, "inv_empty", now - DAY, { qty_on_hand: 0 });
 
-  const check = (id) => resolveOfferAvailability(db, { id, actionType: "dropship" }, now);
+  const check = (id) => resolveOfferAvailability(db, { id, actionType: "dropship" }, now, false);
   assert.equal(await check("inv_fresh"), "InStock");
   assert.equal(await check("inv_stale"), "OutOfStock");
   assert.equal(await check("inv_empty"), "OutOfStock");
@@ -210,4 +219,21 @@ test("availability is unverified without a database, on errors, and for email-fo
     await resolveOfferAvailability(broken, { id: "windows-11-pro-key", actionType: "buy" }),
     null,
   );
+});
+
+test("a dropship product is out of stock once every unit is sold or held, per Stripe mode", async () => {
+  const { sqlite, db } = createDb();
+  const now = Date.UTC(2026, 11, 18, 14, 0, 0);
+  insertListed(sqlite, "inv_last_unit", now - DAY, { qty_on_hand: 1 });
+  const product = { id: "inv_last_unit", actionType: "dropship" };
+
+  assert.equal(await resolveOfferAvailability(db, product, now, false), "InStock");
+
+  const record = await findDropshipProduct(db, "inv_last_unit");
+  assert.ok(await reserveDropshipOrder(db, { product: record, now, livemode: false }));
+  assert.equal(await reserveDropshipOrder(db, { product: record, now, livemode: false }), null);
+
+  assert.equal(await resolveOfferAvailability(db, product, now, false), "OutOfStock");
+  // A test-mode hold never takes live stock.
+  assert.equal(await resolveOfferAvailability(db, product, now, true), "InStock");
 });

@@ -1,7 +1,11 @@
-import { DROPSHIP_STOCK_MAX_AGE_DAYS, findDropshipProduct } from "./dropship-checkout.ts";
+import {
+  countDropshipUnitsLeft,
+  DROPSHIP_STOCK_MAX_AGE_DAYS,
+  findDropshipProduct,
+} from "./dropship-checkout.ts";
 import { countAvailableKeysForCheckout, reservationCutoff, type D1Like } from "./license-pool.ts";
 import { isStripeCheckoutProductId, type StoreProduct } from "./store-catalog.ts";
-import { CHECKOUT_RESERVATION_TTL_MINUTES } from "./stripe-checkout.ts";
+import { CHECKOUT_RESERVATION_TTL_MINUTES, getStripeEnv, isLiveSecretKey } from "./stripe-checkout.ts";
 
 export type OfferAvailability = "InStock" | "OutOfStock";
 
@@ -16,9 +20,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *   key remains, the same count as /api/store/availability and
  *   createCheckoutSessionForProduct;
  * - dropship products: InStock only while the record still passes the
- *   dropship gates and its supplier stock check is within
- *   DROPSHIP_STOCK_MAX_AGE_DAYS, otherwise checkout fails with
- *   stock_check_stale.
+ *   dropship gates, its supplier stock check is within
+ *   DROPSHIP_STOCK_MAX_AGE_DAYS (else checkout fails with
+ *   stock_check_stale), and units remain after the orders holding stock in
+ *   checkout's Stripe mode (else reserveDropshipOrder returns nothing).
  *
  * Returns null when availability can't be verified (no database, a failed
  * lookup, or a product whose purchase is not a checkout here, such as the
@@ -28,15 +33,21 @@ export async function resolveOfferAvailability(
   db: D1Like | undefined,
   product: Pick<StoreProduct, "id" | "actionType">,
   now: number = Date.now(),
+  livemode?: boolean,
 ): Promise<OfferAvailability | null> {
   if (!db) return null;
   try {
     if (product.actionType === "dropship") {
       const record = await findDropshipProduct(db, product.id);
       if (!record) return "OutOfStock";
-      return now - record.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS
-        ? "OutOfStock"
-        : "InStock";
+      if (now - record.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+        return "OutOfStock";
+      }
+      // Same mode rule as app/api/store/dropship-checkout: a live key sells
+      // live stock, anything else counts test orders.
+      const live = livemode ?? isLiveSecretKey(getStripeEnv().STRIPE_SECRET_KEY);
+      const left = await countDropshipUnitsLeft(db, record, { now, livemode: live });
+      return left > 0 ? "InStock" : "OutOfStock";
     }
     if (product.actionType === "buy" && isStripeCheckoutProductId(product.id)) {
       const count = await countAvailableKeysForCheckout(
