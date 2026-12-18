@@ -29,6 +29,7 @@ function listedFor(sku, overrides = {}) {
     source_provider: "petra",
     source_payload_hash: `stored-hash-${sku}`,
     source_missing_since: null,
+    newest_pending_proposal_at: null,
     source_id: sku,
     qty_on_hand: 1,
     po_eta_date: null,
