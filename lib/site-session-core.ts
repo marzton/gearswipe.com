@@ -169,3 +169,16 @@ export function clearSessionCookies(secure: boolean): string[] {
     return `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${needsSecure ? "; Secure" : ""}`;
   });
 }
+
+/**
+ * The final hop of a logout. On hosts Cloudflare Access protects, go through
+ * Access's own logout so the operator's Access session ends everywhere (not
+ * just this cookie), with returnTo bringing them back to `returnPath` here.
+ * Access accepts returnTo for application domains in the same account, which
+ * gearswipe.com is. Elsewhere (workers.dev previews) go straight back.
+ */
+export function logoutRedirectUrl(origin: string, hostname: string, returnPath: unknown): string {
+  const destination = new URL(logoutReturnPath(returnPath), origin).toString();
+  if (!operatorSsoAvailableOn(hostname)) return destination;
+  return `${new URL("/cdn-cgi/access/logout", origin).toString()}?returnTo=${encodeURIComponent(destination)}`;
+}

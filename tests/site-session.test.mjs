@@ -5,6 +5,7 @@ import {
   buildSiteSession,
   clearSessionCookies,
   loginReturnPath,
+  logoutRedirectUrl,
   logoutReturnPath,
   operatorSsoAvailableOn,
   parseAllowlist,
@@ -103,4 +104,19 @@ test("logout expires the Access cookie and every Auth.js cookie", () => {
   assert.ok(cookies.some((c) => c.startsWith("__Secure-authjs.session-token=;")));
   assert.ok(cookies.every((c) => c.includes("Max-Age=0") && c.includes("Path=/")));
   assert.ok(clearSessionCookies(false).filter((c) => c.startsWith("__")).every((c) => c.includes("Secure")));
+});
+
+test("logout ends the Access session on gearswipe.com and returns to the page", () => {
+  assert.equal(
+    logoutRedirectUrl("https://gearswipe.com", "gearswipe.com", "/shop"),
+    "https://gearswipe.com/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fgearswipe.com%2Fshop",
+  );
+  assert.equal(
+    logoutRedirectUrl("https://gearswipe.com", "gearswipe.com", "/admin/store"),
+    "https://gearswipe.com/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fgearswipe.com%2F",
+  );
+  assert.equal(
+    logoutRedirectUrl("https://gearswipe-preview.goldshore.workers.dev", "gearswipe-preview.goldshore.workers.dev", "/compare"),
+    "https://gearswipe-preview.goldshore.workers.dev/compare",
+  );
 });
