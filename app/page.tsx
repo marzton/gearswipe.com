@@ -2,6 +2,14 @@ import type { Metadata } from "next";
 import type { CSSProperties, ReactNode } from "react";
 import { SiteHeader } from "../components/SiteHeader";
 import { SiteFooter } from "../components/SiteFooter";
+import { LaunchSlider } from "../components/launch-slider";
+import { getRuntimeEnv } from "../db";
+import type { D1Like } from "../lib/license-pool";
+import { loadListedInventoryProducts } from "../lib/shop-catalog";
+import { launchHeadline, launchSlides } from "../lib/launch-slides";
+
+// The going-live slider reads the shop's listed inventory on each request.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "GearSwipe — Quality survives the swipe.",
@@ -123,7 +131,11 @@ const METHOD_STEPS = [
   "Revisit",
 ];
 
-export default function HomePage() {
+export default async function HomePage() {
+  const slides = launchSlides(
+    await loadListedInventoryProducts(getRuntimeEnv()?.DB as unknown as D1Like | undefined),
+  );
+
   return (
     <main className={`${body} min-h-screen bg-[#F2F0EA] text-[#111111]`}>
       <SiteHeader />
@@ -144,12 +156,31 @@ export default function HomePage() {
             <a href="#methodology" className={SECONDARY_BUTTON}>How we test</a>
           </div>
 
-          <Plate
-            className="mt-16 h-[360px] sm:h-[560px]"
-            gradient="linear-gradient(165deg, #DAD5C8 0%, #B6B0A0 55%, #96917F 100%)"
-            figure="Fig. 01"
-            caption="Construction detail — Black Voyage Zephyr 60L"
-          />
+          {slides.length > 0 ? (
+            <div id="now-live" className="mt-16 scroll-mt-28">
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <Eyebrow tone="orange">Now live — the GearSwipe shop</Eyebrow>
+                  <h2
+                    className={`${display} mt-3 max-w-[720px] text-3xl font-bold uppercase leading-[1.05] tracking-[-0.005em] sm:text-[44px]`}
+                  >
+                    {launchHeadline(slides)}
+                  </h2>
+                </div>
+                <a href="/shop" className={SECONDARY_BUTTON}>
+                  Shop all
+                </a>
+              </div>
+              <LaunchSlider slides={slides} />
+            </div>
+          ) : (
+            <Plate
+              className="mt-16 h-[360px] sm:h-[560px]"
+              gradient="linear-gradient(165deg, #DAD5C8 0%, #B6B0A0 55%, #96917F 100%)"
+              figure="Fig. 01"
+              caption="Construction detail — Black Voyage Zephyr 60L"
+            />
+          )}
         </div>
       </section>
 
