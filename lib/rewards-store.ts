@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { getDb } from "../db";
 import type { MailWorkspace } from "./mail-routing";
@@ -65,6 +65,27 @@ export async function listRecentRewardSignups(workspace: MailWorkspace) {
       .where(eq(schema.rewardSignups.workspace, workspace))
       .orderBy(desc(schema.rewardSignups.updatedAt), desc(schema.rewardSignups.id))
       .limit(10);
+  } catch (error) {
+    if (!isMissingDb(error)) throw error;
+    return [];
+  }
+}
+
+/** The signed-in person's rewards rows, newest first, for the account page. */
+export async function listRewardSignupsForEmail(email: string, workspace: MailWorkspace = "Gearswipe") {
+  try {
+    const db = getDb();
+    return await db
+      .select()
+      .from(schema.rewardSignups)
+      .where(
+        and(
+          eq(schema.rewardSignups.email, email.trim().toLowerCase()),
+          eq(schema.rewardSignups.workspace, workspace),
+        ),
+      )
+      .orderBy(desc(schema.rewardSignups.updatedAt), desc(schema.rewardSignups.id))
+      .limit(5);
   } catch (error) {
     if (!isMissingDb(error)) throw error;
     return [];
