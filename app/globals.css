@@ -8,8 +8,18 @@
   --gs-paper: #f2f0ea;
   --gs-paper-soft: #fafaf8;
   --gs-accent: #ff5a1f;
+  /* Darkened orange for orange TEXT on light backgrounds: the brand accent
+     measures 2.79:1 on paper and washes out; this keeps the hue and passes
+     WCAG AA (5.19:1 on paper). Accent stays for graphics and dark sections. */
+  --gs-accent-text: #b43a0e;
   --gs-hairline: #deded7;
-  --gs-muted: #8b8d8f;
+  /* Was #8b8d8f (2.92:1 on paper — failed AA at every size). #666660
+     measures 5.07:1 on paper and still passes on the tinted section
+     backgrounds, where #6e6e68 would have dropped to ~4.1:1. */
+  --gs-muted: #666660;
+  /* Label gray for small caps labels (price/spec/cart labels, FCC notice).
+     Replaces the hardcoded #7a7a74 (3.79:1) with 5.64:1 on paper. */
+  --gs-label: #5f5f59;
 
   --background: var(--gs-paper);
   --foreground: var(--gs-ink);
@@ -22,8 +32,10 @@
   --color-gs-paper: var(--gs-paper);
   --color-gs-paper-soft: var(--gs-paper-soft);
   --color-gs-accent: var(--gs-accent);
+  --color-gs-accent-text: var(--gs-accent-text);
   --color-gs-hairline: var(--gs-hairline);
   --color-gs-muted: var(--gs-muted);
+  --color-gs-label: var(--gs-label);
   --font-sans: var(--font-plex-sans);
   --font-mono: var(--font-plex-mono);
   --font-display: var(--font-oswald);
@@ -70,6 +82,15 @@ video {
   a {
     color: inherit;
     text-decoration: none;
+  }
+
+  /* One designed focus indicator for every interactive element. The
+     stylesheet previously had no :focus-visible rule at all, so links and
+     buttons fell back to inconsistent browser defaults that disappear
+     against the cream background. */
+  :focus-visible {
+    outline: 2px solid var(--gs-ink);
+    outline-offset: 2px;
   }
 }
 

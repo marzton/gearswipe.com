@@ -28,12 +28,12 @@ export default async function ComparePage() {
   const groups = await loadCompareGroups(getRuntimeEnv()?.DB as unknown as D1Like | undefined);
 
   return (
-    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#F2F0EA] text-[#111111]">
       <SiteHeader />
 
       <section className="px-6 pb-10 pt-14 sm:px-12">
         <div className="mx-auto max-w-[1240px]">
-          <p className={`${mono} text-[11px] font-semibold uppercase tracking-[0.12em] text-[#FF5A1F]`}>
+          <p className={`${mono} text-xs font-semibold uppercase tracking-[0.12em] text-gs-accent-text`}>
             Compare
           </p>
           <h1
@@ -53,9 +53,9 @@ export default async function ComparePage() {
                 <a
                   key={group.id}
                   href={`#${group.id}`}
-                  className={`${mono} border border-[#111111] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.09em] transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]`}
+                  className={`${mono} border border-[#111111] px-4 py-3 text-xs font-semibold uppercase tracking-[0.09em] transition hover:border-[#FF5A1F] hover:text-gs-accent-text`}
                 >
-                  {group.title} <span className="text-[#8B8D8F]">· {group.products.length}</span>
+                  {group.title} <span className="text-gs-muted">· {group.products.length}</span>
                 </a>
               ))}
             </nav>
@@ -88,7 +88,7 @@ export default async function ComparePage() {
 }
 
 function CompareTable({ group }: { group: CompareGroup }) {
-  const labelCell = `sticky left-0 z-10 bg-[#F2F0EA] ${mono} w-[118px] min-w-[118px] border-r ${LINE} py-3 pr-3 text-left align-top text-[10px] font-semibold uppercase tracking-[0.1em] text-[#8B8D8F] sm:w-[170px] sm:min-w-[170px]`;
+  const labelCell = `sticky left-0 z-10 bg-[#F2F0EA] ${mono} w-[118px] min-w-[118px] border-r ${LINE} py-3 pr-3 text-left align-top text-xs font-semibold uppercase tracking-[0.1em] text-gs-muted sm:w-[170px] sm:min-w-[170px]`;
   const valueCell = "min-w-[150px] px-4 py-3 align-top text-sm leading-[1.4]";
 
   return (
@@ -100,7 +100,7 @@ function CompareTable({ group }: { group: CompareGroup }) {
           >
             {group.title}
           </h2>
-          <p className={`${mono} text-[11px] uppercase tracking-[0.08em] text-[#8B8D8F]`}>
+          <p className={`${mono} text-xs uppercase tracking-[0.08em] text-gs-muted`}>
             {group.products.length} in stock · lowest price first
           </p>
         </div>
@@ -127,11 +127,11 @@ function CompareTable({ group }: { group: CompareGroup }) {
                         />
                       ) : null}
                       {model ? (
-                        <span className={`${mono} mt-3 block text-[10px] uppercase tracking-[0.08em] text-[#FF5A1F]`}>
+                        <span className={`${mono} mt-3 block text-xs uppercase tracking-[0.08em] text-gs-accent-text`}>
                           {model}
                         </span>
                       ) : null}
-                      <span className="mt-1 block text-[13px] font-semibold leading-[1.35] transition group-hover:text-[#FF5A1F]">
+                      <span className="mt-1 block text-[13px] font-semibold leading-[1.35] transition group-hover:text-gs-accent-text">
                         {product.name}
                       </span>
                     </Link>
@@ -160,7 +160,7 @@ function CompareTable({ group }: { group: CompareGroup }) {
                     return (
                       <td key={product.id} className={valueCell}>
                         {value ?? (
-                          <span className="text-[#8B8D8F]" title="Not stated in the maker's listing">
+                          <span className="text-gs-muted" title="Not stated in the maker's listing">
                             <span aria-hidden="true">—</span>
                             <span className="sr-only">Not listed</span>
                           </span>
@@ -178,7 +178,7 @@ function CompareTable({ group }: { group: CompareGroup }) {
                   <td key={product.id} className={`${valueCell} py-4`}>
                     <Link
                       href={`/shop/${product.id}`}
-                      className={`${mono} inline-block border border-[#111111] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.09em] transition hover:border-[#FF5A1F] hover:bg-[#FF5A1F]`}
+                      className={`${mono} inline-block border border-[#111111] px-4 py-3 text-xs font-semibold uppercase tracking-[0.09em] transition hover:border-[#FF5A1F] hover:bg-[#FF5A1F]`}
                       aria-label={`View ${product.name}`}
                     >
                       View

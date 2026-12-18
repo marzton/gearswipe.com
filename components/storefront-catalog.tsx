@@ -45,7 +45,7 @@ function ProductDescription({ text }: { text: string }) {
     <>
       {summary ? <p className="mt-2 text-sm leading-6 text-[#5f5f59]">{summary}</p> : null}
       {notice ? (
-        <p className="mt-3 border-l-2 border-[#deded7] pl-3 text-xs leading-5 text-[#7a7a74]">
+        <p className="mt-3 border-l-2 border-[#deded7] pl-3 text-[13px] leading-5 text-gs-label">
           <span className="font-semibold uppercase tracking-[0.12em]">FCC notice</span> {notice}
         </p>
       ) : null}
@@ -195,7 +195,7 @@ export function StorefrontCatalog({
   const renderCard = (product: StoreProduct) => (
     <article key={product.id} className="flex h-full min-w-0 flex-col border border-[#deded7] bg-white p-4">
       <div className="flex flex-wrap items-center justify-end gap-2 border-b border-[#ededeb] pb-3">
-        <span className="text-[10px] uppercase leading-4 tracking-[0.14em] text-[#7a7a74]">
+        <span className="text-xs uppercase leading-4 tracking-[0.14em] text-gs-label">
           {product.badge}
         </span>
       </div>
@@ -212,7 +212,7 @@ export function StorefrontCatalog({
 
       <div className="flex flex-1 flex-col justify-between gap-4 pt-4">
         <div>
-          <h4 className="text-lg font-medium leading-snug text-[#111111] sm:text-xl">
+          <h3 className="text-lg font-medium leading-snug text-[#111111] sm:text-xl">
             {product.actionType === "dropship" ? (
               <Link href={`/shop/${encodeURIComponent(product.id)}`} className="hover:underline">
                 {product.name}
@@ -220,13 +220,13 @@ export function StorefrontCatalog({
             ) : (
               product.name
             )}
-          </h4>
+          </h3>
           <ProductDescription text={product.description} />
         </div>
 
         <div className="flex flex-wrap items-end justify-between gap-3 border-t border-[#ededeb] pt-4">
           <div className="min-w-0">
-            <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">
+            <p className="text-xs uppercase tracking-[0.2em] text-gs-label">
               {product.actionType === "quote"
                 ? "Pricing"
                 : product.actionType === "external" || product.actionType === "dropship"
@@ -242,18 +242,18 @@ export function StorefrontCatalog({
                 href={product.externalPurchaseUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626]"
+                className="border border-[#111111] bg-[#111111] px-3 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
               >
                 {product.actionLabel}
               </a>
             ) : (
-              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-3 text-sm font-medium text-gs-label">
                 Not yet available
               </span>
             )
           ) : product.actionType === "dropship" ? (
             soldOut.has(product.id) ? (
-              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-3 text-sm font-medium text-gs-label">
                 Sold out
               </span>
             ) : (
@@ -261,7 +261,7 @@ export function StorefrontCatalog({
                 type="button"
                 disabled={buying === product.id}
                 onClick={() => buyNow(product.id, "/api/store/dropship-checkout")}
-                className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
+                className="border border-[#111111] bg-[#111111] px-3 py-3 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
               >
                 {buying === product.id ? "Starting…" : product.actionLabel}
               </button>
@@ -269,13 +269,13 @@ export function StorefrontCatalog({
           ) : product.actionType === "quote" ? (
             <Link
               href="/build/custom-pc"
-              className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
+              className="border border-[#111111] px-3 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
             >
               {product.actionLabel}
             </Link>
           ) : isStripeCheckoutProductId(product.id) ? (
             soldOut.has(product.id) ? (
-              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm font-medium text-[#7a7a74]">
+              <span className="border border-[#deded7] bg-[#fafaf8] px-3 py-3 text-sm font-medium text-gs-label">
                 Sold out
               </span>
             ) : (
@@ -283,7 +283,7 @@ export function StorefrontCatalog({
                 type="button"
                 disabled={buying === product.id}
                 onClick={() => buyNow(product.id)}
-                className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
+                className="border border-[#111111] bg-[#111111] px-3 py-3 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
               >
                 {buying === product.id ? "Starting…" : "Buy now"}
               </button>
@@ -295,7 +295,7 @@ export function StorefrontCatalog({
                 addToCart(product.id, 1);
                 setCartCount((current) => current + 1);
               }}
-              className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
+              className="border border-[#111111] px-3 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
             >
               {product.actionLabel}
             </button>
@@ -308,7 +308,7 @@ export function StorefrontCatalog({
   return (
     <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:items-start">
       <div className="min-w-0 border border-[#deded7] bg-white p-5 sm:p-6 lg:sticky lg:top-24">
-        <p className="text-[11px] uppercase tracking-[0.24em] text-[#7a7a74]">{eyebrow}</p>
+        <p className="text-xs uppercase tracking-[0.24em] text-gs-label">{eyebrow}</p>
         <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">{title}</h2>
         <p className="mt-3 max-w-2xl text-sm leading-7 text-[#5f5f59]">{description}</p>
 
@@ -318,7 +318,7 @@ export function StorefrontCatalog({
               key={category}
               type="button"
               onClick={() => setActiveCategory(category)}
-              className={`border px-3 py-2 text-sm transition ${
+              className={`border px-3 py-3 text-sm transition ${
                 activeCategory === category
                   ? "border-[#111111] bg-[#111111] text-white"
                   : "border-[#deded7] bg-white text-[#111111] hover:border-[#111111]"
@@ -331,12 +331,12 @@ export function StorefrontCatalog({
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border border-[#ededeb] bg-[#fafaf8] px-4 py-3">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">Cart</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-gs-label">Cart</p>
             <p className="text-sm text-[#5f5f59]">{cartCount} item{cartCount === 1 ? "" : "s"} saved</p>
           </div>
           <Link
             href="/cart"
-            className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626]"
+            className="border border-[#111111] bg-[#111111] px-3 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
           >
             View cart
           </Link>
@@ -352,13 +352,13 @@ export function StorefrontCatalog({
             className="min-w-0 scroll-mt-24"
           >
             <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#111111] pb-3">
-              <h3
+              <h2
                 id={`${section.anchor}-title`}
                 className="text-[clamp(1.75rem,5vw,2.5rem)] font-semibold leading-none tracking-[-0.05em] text-[#111111]"
               >
                 {section.category}
-              </h3>
-              <p className="text-[11px] uppercase tracking-[0.2em] text-[#7a7a74]">
+              </h2>
+              <p className="text-xs uppercase tracking-[0.2em] text-gs-label">
                 {section.products.length} item{section.products.length === 1 ? "" : "s"}
               </p>
             </div>
@@ -379,10 +379,10 @@ export function StorefrontCatalog({
         <div className="border border-[#deded7] bg-[#fafaf8] p-5 sm:p-6 lg:col-span-2">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-[11px] uppercase tracking-[0.24em] text-[#7a7a74]">Checkout lane</p>
-              <h3 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#111111] sm:text-2xl">
+              <p className="text-xs uppercase tracking-[0.24em] text-gs-label">Checkout lane</p>
+              <h2 className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#111111] sm:text-2xl">
                 Fixed-price items can move straight to request checkout.
-              </h3>
+              </h2>
             </div>
             <Link
               href="/cart"

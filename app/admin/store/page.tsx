@@ -196,7 +196,7 @@ export default async function AdminStorePage() {
                   </div>
                   <div className="flex items-center gap-2">
                     {order.livemode !== 1 ? (
-                      <span className="border border-[#f0b75e] bg-[#fff4e5] px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] text-[#7a4a00]">
+                      <span className="border border-[#f0b75e] bg-[#fff4e5] px-2 py-0.5 text-xs font-medium uppercase tracking-[0.2em] text-[#7a4a00]">
                         Test: don&apos;t order
                       </span>
                     ) : null}

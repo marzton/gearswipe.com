@@ -14,7 +14,7 @@ const mono = "font-[family-name:var(--font-plex-mono)]";
  * Every account button in the header uses it so the row reads as one set.
  */
 export const accountButtonClass =
-  `${mono} inline-flex min-h-[40px] items-center justify-center whitespace-nowrap rounded-[2px] border border-[rgba(255,90,31,0.45)] px-[0.8rem] py-[0.6rem] text-[10px] font-semibold uppercase leading-none tracking-[0.09em] text-[#111111] transition hover:bg-[rgba(255,90,31,0.08)] hover:text-[#FF5A1F]`;
+  `${mono} inline-flex min-h-[40px] items-center justify-center whitespace-nowrap rounded-[2px] border border-[rgba(255,90,31,0.45)] px-[0.8rem] py-[0.6rem] text-xs font-semibold uppercase leading-none tracking-[0.09em] text-[#111111] transition hover:bg-[rgba(255,90,31,0.08)] hover:text-gs-accent-text`;
 
 const SSO_WINDOW_NAME = "gearswipe-sso";
 const SSO_MESSAGE = "gearswipe:sso";
@@ -86,12 +86,12 @@ type LoginPanelProps = {
 export function LoginPanel({ session, returnTo, onClose }: LoginPanelProps) {
   const google = session?.providers.google ?? false;
   const operatorSso = session?.providers.operatorSso ?? false;
-  const primary = `${mono} flex min-h-[48px] w-full items-center justify-center border border-[#111111] bg-[#111111] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#F2F0EA] transition hover:border-[#FF5A1F] hover:bg-[#FF5A1F] hover:text-[#111111] disabled:cursor-not-allowed disabled:opacity-50`;
-  const secondary = `${mono} flex min-h-[48px] w-full items-center justify-center border border-[rgba(255,90,31,0.45)] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#111111] transition hover:bg-[rgba(255,90,31,0.08)] hover:text-[#FF5A1F]`;
+  const primary = `${mono} flex min-h-[48px] w-full items-center justify-center border border-[#111111] bg-[#111111] px-4 py-3 text-xs font-semibold uppercase tracking-[0.08em] text-[#F2F0EA] transition hover:border-[#FF5A1F] hover:bg-[#FF5A1F] hover:text-[#111111] disabled:cursor-not-allowed disabled:opacity-50`;
+  const secondary = `${mono} flex min-h-[48px] w-full items-center justify-center border border-[rgba(255,90,31,0.45)] px-4 py-3 text-xs font-semibold uppercase tracking-[0.08em] text-[#111111] transition hover:bg-[rgba(255,90,31,0.08)] hover:text-gs-accent-text`;
 
   return (
     <div>
-      <p className={`${mono} text-[10px] uppercase tracking-[0.12em] text-[#FF5A1F]`}>Your account</p>
+      <p className={`${mono} text-xs uppercase tracking-[0.12em] text-gs-accent-text`}>Your account</p>
       <h2 className="mt-2 font-[family-name:var(--font-oswald)] text-2xl font-bold uppercase leading-tight">
         Log in to GearSwipe
       </h2>
@@ -250,7 +250,7 @@ export function AccountControls({ layout = "row", onNavigate }: AccountControlsP
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
-            className={`${mono} absolute right-4 top-4 text-[10px] uppercase tracking-[0.1em] text-[rgba(17,17,17,0.6)] hover:text-[#FF5A1F]`}
+            className={`${mono} absolute right-4 top-4 text-xs uppercase tracking-[0.1em] text-[rgba(17,17,17,0.6)] hover:text-gs-accent-text`}
           >
             Close
           </button>

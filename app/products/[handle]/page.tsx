@@ -16,7 +16,7 @@ export default async function ProductPage({ params }: { params: Promise<{ handle
     config = medusaPilotConfig((await headers()).get("host") ?? "");
   } catch {
     return (
-      <main className="min-h-screen bg-gs-paper text-gs-ink">
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-gs-paper text-gs-ink">
         <SiteHeader />
         <div className="p-6"><h1>Catalog temporarily unavailable</h1><Link href="/shop">Back to shop</Link></div>
       </main>
@@ -28,7 +28,7 @@ export default async function ProductPage({ params }: { params: Promise<{ handle
     [product] = (await fetchMedusaProducts(config, { handle })).products;
   } catch {
     return (
-      <main className="min-h-screen bg-gs-paper text-gs-ink">
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-gs-paper text-gs-ink">
         <SiteHeader />
         <div className="p-6"><h1>Catalog temporarily unavailable</h1><Link href="/shop">Back to shop</Link></div>
       </main>
@@ -36,7 +36,7 @@ export default async function ProductPage({ params }: { params: Promise<{ handle
   }
   if (!product) notFound();
   return (
-    <main className="min-h-screen bg-gs-paper text-gs-ink">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-gs-paper text-gs-ink">
       <SiteHeader />
       <div className="mx-auto max-w-4xl p-6">
         <Link className="underline" href="/shop">Back to shop</Link>

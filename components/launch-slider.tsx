@@ -102,17 +102,17 @@ export function LaunchSlider({ slides }: { slides: ReadonlyArray<LaunchSlide> })
                   className="h-full w-full object-contain p-6 transition group-hover:scale-[1.02]"
                 />
               ) : null}
-              <span className="absolute left-4 top-4 bg-[#F2F0EA] px-2 py-1 font-[family-name:var(--font-plex-mono)] text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FF5A1F]">
+              <span className="absolute left-4 top-4 bg-[#F2F0EA] px-2 py-1 font-[family-name:var(--font-plex-mono)] text-xs font-semibold uppercase tracking-[0.08em] text-gs-accent-text">
                 {slide.category}
               </span>
             </div>
             <div className="flex flex-col justify-between gap-4 p-5">
-              <p className="font-[family-name:var(--font-oswald)] text-lg font-semibold uppercase leading-tight tracking-[0.01em] text-[#111111] transition group-hover:text-[#FF5A1F]">
+              <p className="font-[family-name:var(--font-oswald)] text-lg font-semibold uppercase leading-tight tracking-[0.01em] text-[#111111] transition group-hover:text-gs-accent-text">
                 {slide.name}
               </p>
               <div className="flex items-end justify-between gap-3">
                 <p className="text-2xl font-semibold text-[#111111]">{slide.priceLabel}</p>
-                <span className="font-[family-name:var(--font-plex-mono)] text-[11px] font-semibold uppercase tracking-[0.09em] text-[#111111] group-hover:text-[#FF5A1F]">
+                <span className="font-[family-name:var(--font-plex-mono)] text-xs font-semibold uppercase tracking-[0.09em] text-[#111111] group-hover:text-gs-accent-text">
                   Shop now →
                 </span>
               </div>
@@ -138,7 +138,7 @@ export function LaunchSlider({ slides }: { slides: ReadonlyArray<LaunchSlide> })
               type="button"
               aria-pressed={stopped}
               onClick={() => setStopped((value) => !value)}
-              className="border border-[#111111] px-4 py-2 font-[family-name:var(--font-plex-mono)] text-[11px] font-semibold uppercase tracking-[0.09em] transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]"
+              className="border border-[#111111] px-4 py-2 font-[family-name:var(--font-plex-mono)] text-xs font-semibold uppercase tracking-[0.09em] transition hover:border-[#FF5A1F] hover:text-gs-accent-text"
             >
               {stopped ? "Play" : "Pause"}
             </button>
@@ -149,7 +149,7 @@ export function LaunchSlider({ slides }: { slides: ReadonlyArray<LaunchSlide> })
                 setStopped(true);
                 goTo(active - 1);
               }}
-              className="border border-[#111111] px-4 py-2 text-sm transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]"
+              className="border border-[#111111] px-4 py-2 text-sm transition hover:border-[#FF5A1F] hover:text-gs-accent-text"
             >
               ←
             </button>
@@ -160,7 +160,7 @@ export function LaunchSlider({ slides }: { slides: ReadonlyArray<LaunchSlide> })
                 setStopped(true);
                 goTo(active + 1);
               }}
-              className="border border-[#111111] px-4 py-2 text-sm transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]"
+              className="border border-[#111111] px-4 py-2 text-sm transition hover:border-[#FF5A1F] hover:text-gs-accent-text"
             >
               →
             </button>

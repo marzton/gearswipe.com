@@ -148,13 +148,13 @@ export default async function AdminOrdersPage({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-lg font-semibold">{label}</span>
                     <span
-                      className={`border px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] ${STATUS_STYLES[order.status] ?? "border-[#deded7]"}`}
+                      className={`border px-2 py-0.5 text-xs font-medium uppercase tracking-[0.2em] ${STATUS_STYLES[order.status] ?? "border-[#deded7]"}`}
                     >
                       {order.status.replace(/_/g, " ")}
                     </span>
                     {order.dispute_status ? (
                       <span
-                        className={`border px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] ${
+                        className={`border px-2 py-0.5 text-xs font-medium uppercase tracking-[0.2em] ${
                           disputeOpen
                             ? "border-[#b42318] bg-[#fef3f2] text-[#b42318]"
                             : "border-[#deded7] text-[#5f5f59]"
@@ -164,7 +164,7 @@ export default async function AdminOrdersPage({
                       </span>
                     ) : null}
                     {order.livemode !== 1 ? (
-                      <span className="border border-[#f0b75e] bg-[#fff4e5] px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] text-[#7a4a00]">
+                      <span className="border border-[#f0b75e] bg-[#fff4e5] px-2 py-0.5 text-xs font-medium uppercase tracking-[0.2em] text-[#7a4a00]">
                         Test
                       </span>
                     ) : null}

@@ -65,7 +65,7 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
   const offerAvailability = await resolveOfferAvailability(db, product);
 
   return (
-    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#F2F0EA] text-[#111111]">
       <script
         type="application/ld+json"
         // Escaped by serializeJsonLd so catalog text cannot end the element.
@@ -82,10 +82,10 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
 
           <section className="py-8">
             <div className="flex items-center gap-3">
-              <span className="border border-[#deded7] bg-white px-2 py-1 text-[11px] uppercase tracking-[0.28em] text-[#5f5f59]">
+              <span className="border border-[#deded7] bg-white px-2 py-1 text-xs uppercase tracking-[0.28em] text-[#5f5f59]">
                 {product.category}
               </span>
-              <span className="text-[11px] uppercase tracking-[0.28em] text-[#7a7a74]">
+              <span className="text-xs uppercase tracking-[0.28em] text-gs-label">
                 {product.badge}
               </span>
             </div>
@@ -106,13 +106,13 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
 
             {product.specs && product.specs.length > 0 ? (
               <section className="mt-8 border border-[#deded7] bg-white p-5">
-                <h2 className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
+                <h2 className="text-xs uppercase tracking-[0.42em] text-gs-label">
                   Specifications
                 </h2>
                 <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2">
                   {product.specs.map((spec) => (
                     <div key={spec.label} className="border-t border-[#ededeb] pt-3">
-                      <dt className="text-[11px] uppercase tracking-[0.3em] text-[#7a7a74]">
+                      <dt className="text-xs uppercase tracking-[0.3em] text-gs-label">
                         {spec.label}
                       </dt>
                       <dd className="mt-1 text-sm leading-6 text-[#111111]">{spec.value}</dd>
@@ -127,7 +127,7 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
               className="mt-8 flex flex-wrap items-end justify-between gap-4 border border-[#deded7] bg-white p-5"
             >
               <div>
-                <p className="text-[11px] uppercase tracking-[0.35em] text-[#7a7a74]">
+                <p className="text-xs uppercase tracking-[0.35em] text-gs-label">
                   {product.actionType === "quote"
                     ? "Pricing"
                     : product.actionType === "external" || product.actionType === "dropship"
@@ -149,7 +149,7 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
                       {product.actionLabel}
                     </a>
                   ) : (
-                    <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-[#7a7a74]">
+                    <span className="border border-[#deded7] bg-[#fafaf8] px-4 py-3 text-sm font-medium text-gs-label">
                       Not yet available
                     </span>
                   )

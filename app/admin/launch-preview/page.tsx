@@ -59,10 +59,10 @@ export default function LaunchPreviewPage() {
         {previewStoreProducts.map((product) => (
           <li key={product.id} className="flex flex-col border border-[#deded7] bg-white p-4">
             <div className="flex items-center justify-between gap-3">
-              <span className="border border-[#deded7] bg-[#fafaf8] px-2 py-1 text-[11px] uppercase tracking-[0.28em]">
+              <span className="border border-[#deded7] bg-[#fafaf8] px-2 py-1 text-xs uppercase tracking-[0.28em]">
                 {product.category}
               </span>
-              <span className="border border-[#111111] px-2 py-1 text-[11px] font-medium uppercase tracking-[0.28em]">
+              <span className="border border-[#111111] px-2 py-1 text-xs font-medium uppercase tracking-[0.28em]">
                 Not yet available
               </span>
             </div>

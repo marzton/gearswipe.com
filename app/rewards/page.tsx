@@ -10,7 +10,7 @@ const tiers = [
 
 export default function RewardsPage() {
   return (
-    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#F2F0EA] text-[#111111]">
       <SiteHeader />
       <div className="mx-auto flex w-full max-w-5xl flex-col px-4 py-4 sm:px-6 lg:px-8">
         <div className="flex justify-end py-4">
@@ -20,7 +20,7 @@ export default function RewardsPage() {
         </div>
 
         <section className="py-8">
-          <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Rewards</p>
+          <p className="text-xs uppercase tracking-[0.42em] text-gs-label">Rewards</p>
           <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">Points that feel earned.</h1>
           <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
             Keep the program simple: earn points when you sign up, shop, and refer.
@@ -31,7 +31,7 @@ export default function RewardsPage() {
         <section className="grid gap-4 md:grid-cols-3">
           {tiers.map(([title, value, copy]) => (
             <article key={title} className="border border-[#deded7] bg-white p-5">
-              <p className="text-[11px] uppercase tracking-[0.28em] text-[#7a7a74]">{title}</p>
+              <p className="text-xs uppercase tracking-[0.28em] text-gs-label">{title}</p>
               <h2 className="mt-3 text-3xl font-semibold">{value}</h2>
               <p className="mt-2 text-sm leading-7 text-[#5f5f59]">{copy}</p>
             </article>

@@ -99,7 +99,7 @@ export default function CheckoutSuccessPage() {
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-12 sm:px-6">
-      <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Gearswipe</p>
+      <p className="text-xs uppercase tracking-[0.42em] text-gs-label">Gearswipe</p>
       <h1 className="mt-2 text-3xl font-semibold tracking-[-0.05em] text-[#111111]">
         Payment received
       </h1>

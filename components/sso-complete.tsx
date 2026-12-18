@@ -24,7 +24,7 @@ export function SsoComplete({ next }: { next: string }) {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#F2F0EA] p-8 text-[#111111]">
-      <p className="font-[family-name:var(--font-plex-mono)] text-[11px] uppercase tracking-[0.1em]">
+      <p className="font-[family-name:var(--font-plex-mono)] text-xs uppercase tracking-[0.1em]">
         Signed in. Opening the admin dashboard…
       </p>
     </main>

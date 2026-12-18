@@ -109,7 +109,7 @@ export default function CustomPcBuildPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-[#F2F0EA] text-[#111111]">
       <SiteHeader />
       <div className="mx-auto flex w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
         <div className="flex justify-end gap-2 py-4">
@@ -120,7 +120,7 @@ export default function CustomPcBuildPage() {
 
         <section className="grid gap-8 py-8 lg:grid-cols-[1.02fr_0.98fr] lg:items-start lg:py-10">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
+            <p className="text-xs uppercase tracking-[0.42em] text-gs-label">
               Build quote
             </p>
             <h1 className="mt-3 text-5xl font-semibold tracking-[-0.07em] sm:text-6xl">
@@ -177,7 +177,7 @@ export default function CustomPcBuildPage() {
 
         <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[0.95fr_1.05fr]">
           <div className="border border-[#deded7] bg-[#fafaf8] p-5 sm:p-6">
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
+            <p className="text-xs uppercase tracking-[0.42em] text-gs-label">
               Why it feels different
             </p>
             <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em]">
@@ -200,7 +200,7 @@ export default function CustomPcBuildPage() {
             <form onSubmit={submit} className="border border-[#deded7] bg-white p-5 sm:p-6">
             <div className="flex items-start justify-between gap-4 border-b border-[#ededeb] pb-4">
               <div>
-                <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
+                <p className="text-xs uppercase tracking-[0.42em] text-gs-label">
                   Request a quote
                 </p>
                 <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em]">
@@ -218,10 +218,11 @@ export default function CustomPcBuildPage() {
                   <span className="text-sm text-[#44443f]">Name</span>
                   <input
                     name="name"
+                    autoComplete="name"
                     value={brief.name}
                     onChange={(event) => updateField("name", event.target.value)}
                     required
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="Your name"
                   />
                 </label>
@@ -230,10 +231,11 @@ export default function CustomPcBuildPage() {
                   <input
                     name="email"
                     type="email"
+                    autoComplete="email"
                     value={brief.email}
                     onChange={(event) => updateField("email", event.target.value)}
                     required
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="you@example.com"
                   />
                 </label>
@@ -246,7 +248,7 @@ export default function CustomPcBuildPage() {
                     name="budget"
                     value={brief.budget}
                     onChange={(event) => updateField("budget", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="$1,500 - $2,000"
                   />
                 </label>
@@ -256,7 +258,7 @@ export default function CustomPcBuildPage() {
                     name="cpu"
                     value={brief.cpu}
                     onChange={(event) => updateField("cpu", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="Intel / AMD / no preference"
                   />
                 </label>
@@ -269,7 +271,7 @@ export default function CustomPcBuildPage() {
                     name="gpu"
                     value={brief.gpu}
                     onChange={(event) => updateField("gpu", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="NVIDIA / AMD / no preference"
                   />
                 </label>
@@ -279,7 +281,7 @@ export default function CustomPcBuildPage() {
                     name="workload"
                     value={brief.workload}
                     onChange={(event) => updateField("workload", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="Gaming, CAD, AI, editing..."
                   />
                 </label>
@@ -292,7 +294,7 @@ export default function CustomPcBuildPage() {
                     name="aesthetic"
                     value={brief.aesthetic}
                     onChange={(event) => updateField("aesthetic", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="Minimal, RGB, stealth, etc."
                   />
                 </label>
@@ -302,7 +304,7 @@ export default function CustomPcBuildPage() {
                     name="storage"
                     value={brief.storage}
                     onChange={(event) => updateField("storage", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="2TB SSD, 32GB RAM..."
                   />
                 </label>
@@ -315,7 +317,7 @@ export default function CustomPcBuildPage() {
                     name="monitor"
                     value={brief.monitor}
                     onChange={(event) => updateField("monitor", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="Need monitor? What size/resolution?"
                   />
                 </label>
@@ -325,7 +327,7 @@ export default function CustomPcBuildPage() {
                     name="partsOwned"
                     value={brief.partsOwned}
                     onChange={(event) => updateField("partsOwned", event.target.value)}
-                    className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                    className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                     placeholder="Case, GPU, peripherals..."
                   />
                 </label>
@@ -338,7 +340,7 @@ export default function CustomPcBuildPage() {
                   value={brief.notes}
                   onChange={(event) => updateField("notes", event.target.value)}
                   rows={5}
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
+                  className="border border-[#dcdcd6] px-3 py-3 text-base outline-none transition focus:border-[#111111]"
                   placeholder="Anything else we should know?"
                 />
               </label>
@@ -359,7 +361,7 @@ export default function CustomPcBuildPage() {
           </form>
 
             <aside className="border border-[#deded7] bg-[#fafaf8] p-5 sm:p-6">
-              <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">
+              <p className="text-xs uppercase tracking-[0.42em] text-gs-label">
                 Live brief
               </p>
               <h3 className="mt-2 text-2xl font-semibold tracking-[-0.05em]">
@@ -369,7 +371,7 @@ export default function CustomPcBuildPage() {
               <div className="mt-4 grid gap-2">
                 {briefSummary.map((item) => (
                   <div key={item.label} className="flex items-center justify-between gap-4 border-b border-[#e6e6df] py-2 last:border-b-0">
-                    <span className="text-sm text-[#7a7a74]">{item.label}</span>
+                    <span className="text-sm text-gs-label">{item.label}</span>
                     <span className="text-sm font-medium text-[#111111]">{item.value}</span>
                   </div>
                 ))}

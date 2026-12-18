@@ -44,25 +44,29 @@ export function FieldTestSignup() {
 
   return (
     <div>
-      <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#8B8D8F]">
+      <p className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-gs-muted">
         Get the next field test
       </p>
-      <form onSubmit={submit} className="mt-3 flex border border-[#111111]">
-        <label className="sr-only" htmlFor="field-test-email">
-          Email address
-        </label>
+      <label
+        htmlFor="field-test-email"
+        className="mt-3 block font-mono text-xs font-semibold uppercase tracking-[0.1em] text-gs-muted"
+      >
+        Email address
+      </label>
+      <form onSubmit={submit} className="mt-2 flex border border-[#111111]">
         <input
           id="field-test-email"
           name="email"
           type="email"
+          autoComplete="email"
           required
           placeholder="you@email.com"
-          className="min-w-0 flex-1 bg-transparent px-3.5 py-3 font-mono text-xs text-[#111111] outline-none placeholder:text-[#8B8D8F]"
+          className="min-w-0 flex-1 bg-transparent px-3.5 py-3 font-mono text-base text-[#111111] placeholder:text-gs-muted"
         />
         <button
           type="submit"
           disabled={status === "submitting"}
-          className="border border-[#111111] bg-[#111111] px-4 py-3 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[#F2F0EA] transition hover:border-[#FF5A1F] hover:bg-[#FF5A1F] hover:text-[#111111] disabled:opacity-60"
+          className="border border-[#111111] bg-[#111111] px-4 py-3 font-mono text-xs font-semibold uppercase tracking-[0.08em] text-[#F2F0EA] transition hover:border-[#FF5A1F] hover:bg-[#FF5A1F] hover:text-[#111111] disabled:opacity-60"
         >
           {status === "submitting" ? "..." : "Subscribe"}
         </button>
@@ -71,8 +75,8 @@ export function FieldTestSignup() {
       <TurnstileField action="subscribe" />
       {message ? (
         <p
-          className={`mt-2 font-mono text-[11px] ${
-            status === "error" ? "text-[#8a1f1f]" : "text-[#8B8D8F]"
+          className={`mt-2 font-mono text-xs ${
+            status === "error" ? "text-[#8a1f1f]" : "text-gs-muted"
           }`}
         >
           {message}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { AccountControls } from "./account-controls";
+import { SkipLink } from "./skip-link";
 
 // Journal and Build a PC left the top menu (Rob, Dec 16, 2026); both pages
 // still exist and stay linked from the footer.
@@ -32,6 +33,7 @@ export function SiteHeader() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-[rgba(17,17,17,0.14)] bg-[#F2F0EA]/95 backdrop-blur">
+      <SkipLink />
       <div className="mx-auto flex max-w-[1240px] items-center justify-between px-6 py-5 sm:px-12">
         <Link href="/" className="flex items-center gap-3" aria-label="GearSwipe home">
           <Mark />
@@ -41,11 +43,11 @@ export function SiteHeader() {
         </Link>
 
         <nav
-          className={`${mono} hidden items-center gap-x-7 text-[11px] uppercase tracking-[0.1em] lg:flex`}
+          className={`${mono} hidden items-center gap-x-7 text-sm uppercase tracking-[0.1em] lg:flex`}
           aria-label="Primary navigation"
         >
           {NAV_LINKS.map((link) => (
-            <Link key={link.href} href={link.href} className="transition hover:text-[#FF5A1F]">
+            <Link key={link.href} href={link.href} className="transition hover:text-gs-accent-text">
               {link.label}
             </Link>
           ))}
@@ -54,7 +56,7 @@ export function SiteHeader() {
         <div className="hidden items-center gap-3 lg:flex">
           <Link
             href="/cart"
-            className={`${mono} border border-[#111111] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] transition hover:border-[#FF5A1F] hover:text-[#FF5A1F]`}
+            className={`${mono} border border-[#111111] px-4 py-3.5 text-xs font-semibold uppercase tracking-[0.08em] transition hover:border-[#FF5A1F] hover:text-gs-accent-text`}
           >
             Cart
           </Link>
@@ -101,7 +103,7 @@ export function SiteHeader() {
               </li>
             ))}
             <li>
-              <Link href="/cart" onClick={() => setOpen(false)} className="block text-[#FF5A1F]">
+              <Link href="/cart" onClick={() => setOpen(false)} className="block text-gs-accent-text">
                 Cart
               </Link>
             </li>

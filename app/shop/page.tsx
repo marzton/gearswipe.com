@@ -22,7 +22,7 @@ export default async function ShopPage({ searchParams }: {
         ? Math.min(10000, Math.max(1, Number(rawPage))) : 1;
       const catalog = await fetchMedusaProducts(config, { page });
       return (
-        <main className="min-h-screen bg-gs-paper text-gs-ink">
+        <main id="main-content" tabIndex={-1} className="min-h-screen bg-gs-paper text-gs-ink">
           <SiteHeader />
           <div className="mx-auto max-w-6xl p-6">
           <h1 className="mt-4 text-3xl font-semibold">GearSwipe catalog preview</h1>
@@ -46,7 +46,7 @@ export default async function ShopPage({ searchParams }: {
     }
   } catch {
     return (
-      <main className="min-h-screen bg-gs-paper text-gs-ink">
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-gs-paper text-gs-ink">
         <SiteHeader />
         <div className="p-6"><h1>Catalog temporarily unavailable</h1><p>Please try again later.</p></div>
       </main>
@@ -57,11 +57,11 @@ export default async function ShopPage({ searchParams }: {
   const products = await loadShopProducts(getRuntimeEnv()?.DB as unknown as D1Like | undefined);
 
   return (
-    <main className="min-h-screen bg-gs-paper text-gs-ink">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-gs-paper text-gs-ink">
       <SiteHeader />
       <div className="mx-auto flex w-full max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
         <section className="py-8">
-          <p className="text-[11px] uppercase tracking-[0.3em] text-gs-muted">Shop</p>
+          <p className="text-xs uppercase tracking-[0.3em] text-gs-muted">Shop</p>
           <h1 className="mt-3 text-[clamp(2.25rem,7vw,3rem)] font-semibold leading-tight tracking-[-0.05em]">The clean catalog.</h1>
           <p className="mt-4 max-w-2xl text-base leading-8 text-[#5f5f59]">
             Fixed-price products move directly to cart checkout. Custom systems open a quote
