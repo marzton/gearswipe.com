@@ -11,7 +11,9 @@ import { createResendMailSender } from "../lib/dropship-mailer";
 import {
   importPetraMail,
   importPetraUrl,
+  MAX_FEED_MAIL_BYTES,
   PETRA_FEED_ADDRESS,
+  readBounded,
   sendImportSummary,
 } from "../lib/inventory/petra-auto-import";
 
@@ -176,7 +178,17 @@ const worker = {
 
     // Petra product lists sent to petra-feed@ update stock automatically.
     if (message.to.trim().toLowerCase() === PETRA_FEED_ADDRESS) {
-      const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
+      // Anyone can mail this address: stop reading oversized mail before
+      // parsing it, and drop it without a summary.
+      const declared = (message as { rawSize?: number }).rawSize;
+      const raw =
+        typeof declared === "number" && declared > MAX_FEED_MAIL_BYTES
+          ? null
+          : await readBounded(new Response(message.raw), MAX_FEED_MAIL_BYTES);
+      if (!raw) {
+        console.log("petra email import: message over the size limit, dropped");
+        return;
+      }
       const result = await importPetraMail(
         env.DB as unknown as Parameters<typeof importPetraMail>[0],
         { from: message.from, to: message.to, raw },

@@ -35,6 +35,8 @@ export const PETRA_FEED_ADDRESS = "petra-feed@gearswipe.com";
 export const DEFAULT_PETRA_FEED_SENDERS = "@petra.com";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** Largest raw message read from the feed address: a 20 MB file, base64-encoded, plus room. */
+export const MAX_FEED_MAIL_BYTES = 30 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type Db = RefreshDb & Parameters<typeof loadListedFromDb>[0];
