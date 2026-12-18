@@ -7,7 +7,11 @@ export async function POST(req: Request) {
     const signature = req.headers.get('x-sanity-webhook-signature')
     const secret = process.env.SANITY_WEBHOOK_SECRET
 
-    // Verify webhook signature if secret is provided
+    // With a secret configured, every call must carry a valid Sanity signature. A missing signature used to skip the
+    // check, which let anyone, a signed-in customer included, trigger a site-wide revalidation.
+    if (secret && !signature) {
+      return new Response('Unauthorized', { status: 401 })
+    }
     if (secret && signature) {
       const expectedSignature = crypto
         .createHmac('sha256', secret)
