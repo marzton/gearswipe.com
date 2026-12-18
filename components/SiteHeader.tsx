@@ -4,12 +4,12 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 
+// Journal and Build a PC left the top menu (Rob, Dec 16, 2026); both pages
+// still exist and stay linked from the footer.
 const NAV_LINKS = [
   { label: "Shop", href: "/shop" },
   { label: "Field Tests", href: "/#field-tests" },
   { label: "Compare", href: "/#compare" },
-  { label: "Build a PC", href: "/build/custom-pc" },
-  { label: "Journal", href: "/blog" },
   { label: "Rewards", href: "/rewards" },
 ];
 
