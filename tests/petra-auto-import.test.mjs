@@ -248,6 +248,11 @@ test("the feed link must be https and a failed fetch changes nothing", async () 
     },
   });
   assert.match(downgraded.reason, /isn't https/);
+  const huge = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
+    now: NOW,
+    fetcher: async () => new Response(new Uint8Array(21 * 1024 * 1024)),
+  });
+  assert.match(huge.reason, /more than 20 MB/);
   const ok = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
     now: NOW,
     fetcher: async () => new Response(FIXTURE),

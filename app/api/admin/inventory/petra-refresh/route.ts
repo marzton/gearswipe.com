@@ -5,6 +5,7 @@ import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
 import { parsePetraFeed } from "@/lib/inventory/petra";
 import {
   FUTURE_STAMP_TOLERANCE_MS,
+  STOCK_CHECK_MAX_AGE_DAYS,
   applyStockRefresh,
   decodePetraBytes,
   generatedStampToEpochMs,
@@ -113,6 +114,16 @@ export async function POST(request: Request) {
       {
         error:
           "The file's 'Generated' date is in the future, so its stock can't be trusted.",
+      },
+      { status: 422 },
+    );
+  }
+  // Checkout refuses a stock check over the limit, so applying an older file
+  // would report a refresh that sells nothing.
+  if (retrievedAt - checkedAt > STOCK_CHECK_MAX_AGE_DAYS * 24 * 60 * 60 * 1000) {
+    return Response.json(
+      {
+        error: `The file is more than ${STOCK_CHECK_MAX_AGE_DAYS} days old, so checkout would still refuse these items. Download a new one from Petra.`,
       },
       { status: 422 },
     );

@@ -306,7 +306,36 @@ export async function importPetraUrl(
     return refused(source, "-", "The feed link redirected to an address that isn't https.");
   }
   const name = parsed.pathname.split("/").pop() || "prodlist.csv";
-  return importPetraFile(db, new Uint8Array(await response.arrayBuffer()), name, { source, now: opts.now });
+  const bytes = await readBounded(response, MAX_FILE_BYTES);
+  if (!bytes) return refused(source, name, "The feed link returned more than 20 MB.");
+  return importPetraFile(db, bytes, name, { source, now: opts.now });
+}
+
+/** Reads a response body, giving up (null) once it passes `limit` bytes. */
+export async function readBounded(response: Response, limit: number): Promise<Uint8Array | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 function formatTime(ms: number | null): string {
