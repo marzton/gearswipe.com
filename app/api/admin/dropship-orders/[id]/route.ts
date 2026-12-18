@@ -51,12 +51,13 @@ function createRefundClient(): StripeRefundClient {
     ...base,
     refunds: {
       create: (params, options) => stripe.refunds.create(params, options),
+      retrieve: (id) => stripe.refunds.retrieve(id),
     },
   };
 }
 
 function failureResponse(result: Extract<DropshipAdminResult, { ok: false }>): Response {
-  const status = result.code === "not_found" ? 404 : result.code === "invalid_transition" ? 409 : 400;
+  const status = result.code === "not_found" ? 404 : result.code === "invalid_input" ? 400 : 409;
   return Response.json({ ok: false, code: result.code, message: result.message }, { status });
 }
 
@@ -177,12 +178,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           }),
         first.id,
       );
-      return Response.json({ ok: true, order: first, orders: whole.orders, skipped: whole.skipped, email });
+      return Response.json({ ok: true, order: first, orders: whole.orders, skipped: whole.skipped, refundIssues: whole.refundIssues, email });
     }
 
     let result: DropshipAdminResult;
     try {
-      result = await cancelDropshipOrder(db, stripe, id, { refund, reason });
+      result = await cancelDropshipOrder(db, stripe, id, { refund, reason, checkOnly: body.checkOnly === true });
     } catch (error) {
       console.error("Stripe refund failed for dropship order", id, error);
       return Response.json(
