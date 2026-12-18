@@ -201,6 +201,9 @@ export function senderAuthenticated(
   return false;
 }
 
+/** Most redirects the feed link may take before the pull gives up. */
+export const MAX_FEED_REDIRECTS = 5;
+
 /** Most MIME parts a feed message may have; more is refused unparsed. */
 export const MAX_FEED_MAIL_PARTS = 50;
 
@@ -317,17 +320,40 @@ export async function importPetraUrl(
     return refused("feed link", "-", "PETRA_FEED_URL must be an https address.");
   }
   const source = `feed link on ${parsed.hostname}`;
-  let response: Response;
-  try {
-    response = await fetcher(parsed.toString(), { redirect: "follow" });
-  } catch (error) {
-    return refused(source, "-", `The feed link couldn't be reached: ${error instanceof Error ? error.message : "network error"}.`);
+  // Redirects are followed by hand so every hop is checked before it is
+  // requested: one plain-http hop would expose the link's query and the file.
+  let response: Response | null = null;
+  let target = parsed;
+  for (let hop = 0; hop <= MAX_FEED_REDIRECTS; hop += 1) {
+    let answer: Response;
+    try {
+      answer = await fetcher(target.toString(), { redirect: "manual" });
+    } catch (error) {
+      return refused(source, "-", `The feed link couldn't be reached: ${error instanceof Error ? error.message : "network error"}.`);
+    }
+    if (answer.status >= 300 && answer.status < 400 && answer.headers.get("location")) {
+      await answer.body?.cancel().catch(() => undefined);
+      let next: URL;
+      try {
+        next = new URL(answer.headers.get("location") as string, target);
+      } catch {
+        return refused(source, "-", "The feed link redirected to an address that can't be read.");
+      }
+      if (next.protocol !== "https:") {
+        return refused(source, "-", "The feed link redirected to an address that isn't https.");
+      }
+      target = next;
+      continue;
+    }
+    // A fetcher that followed redirects itself must still have stayed on https.
+    if (answer.url && new URL(answer.url).protocol !== "https:") {
+      return refused(source, "-", "The feed link redirected to an address that isn't https.");
+    }
+    response = answer;
+    break;
   }
+  if (!response) return refused(source, "-", `The feed link redirected more than ${MAX_FEED_REDIRECTS} times.`);
   if (!response.ok) return refused(source, "-", `The feed link answered HTTP ${response.status}.`);
-  // A redirect must not take the download off https.
-  if (response.url && new URL(response.url).protocol !== "https:") {
-    return refused(source, "-", "The feed link redirected to an address that isn't https.");
-  }
   const name = parsed.pathname.split("/").pop() || "prodlist.csv";
   const bytes = await readBounded(response, MAX_FILE_BYTES);
   if (!bytes) return refused(source, name, "The feed link returned more than 20 MB.");

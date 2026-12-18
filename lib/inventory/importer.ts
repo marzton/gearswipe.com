@@ -267,7 +267,11 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         normalizationVersion: options.normalizationVersion,
         checkFlags: flags,
       };
-      if (existing.sourceMissingSince !== null) patch.sourceMissingSince = null;
+      // Only a file newer than the one that marked the row missing may clear
+      // the marker; an older file must not revive a row a newer file dropped.
+      if (existing.sourceMissingSince !== null && existing.sourceMissingSince < checkedAt) {
+        patch.sourceMissingSince = null;
+      }
 
       if (changes.length === 0) {
         // Never move a stock check backwards: an older file can't undo a
@@ -327,8 +331,15 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
 
     // Rows that disappeared from the feed: flag, never a state change.
     for (const record of knownRecords) {
-      if (!seenSourceIds.has(record.sourceId) && record.sourceMissingSince === null) {
-        await store.updateRecord(record.gsId, { sourceMissingSince: now });
+      // The marker carries the file's own time, so it orders against later
+      // files the same way stock checks do. An older file can't mark a row
+      // missing that a newer file already saw.
+      if (
+        !seenSourceIds.has(record.sourceId) &&
+        record.sourceMissingSince === null &&
+        (record.availabilityCheckedAt == null || record.availabilityCheckedAt < checkedAt)
+      ) {
+        await store.updateRecord(record.gsId, { sourceMissingSince: checkedAt });
         run.rowsMissing += 1;
       }
     }

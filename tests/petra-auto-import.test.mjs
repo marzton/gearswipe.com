@@ -250,6 +250,35 @@ test("the feed link must be https and a failed fetch changes nothing", async () 
     },
   });
   assert.match(downgraded.reason, /isn't https/);
+  // A redirect hop through plain http is refused before that hop is requested.
+  const asked = [];
+  const viaHttp = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
+    now: NOW,
+    fetcher: async (url) => {
+      asked.push(url);
+      if (url.startsWith("https://feeds.example.com/")) {
+        return new Response(null, { status: 302, headers: { location: "http://mirror.example.com/prodlist.csv" } });
+      }
+      return new Response(FIXTURE);
+    },
+  });
+  assert.match(viaHttp.reason, /isn't https/);
+  assert.deepEqual(asked, ["https://feeds.example.com/prodlist.csv"]);
+  // An https redirect is followed.
+  const moved = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
+    now: NOW,
+    fetcher: async (url) =>
+      url === "https://feeds.example.com/prodlist.csv"
+        ? new Response(null, { status: 301, headers: { location: "/v2/prodlist.csv" } })
+        : new Response("nope", { status: 404 }),
+  });
+  assert.match(moved.reason, /HTTP 404/);
+  // An endless redirect loop gives up.
+  const loop = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
+    now: NOW,
+    fetcher: async () => new Response(null, { status: 302, headers: { location: "https://feeds.example.com/prodlist.csv" } }),
+  });
+  assert.match(loop.reason, /redirected more than/);
   const huge = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
     now: NOW,
     fetcher: async () => new Response(new Uint8Array(21 * 1024 * 1024)),

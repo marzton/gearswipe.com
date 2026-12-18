@@ -172,6 +172,30 @@ test("re-importing an older file never moves a newer stock check backwards", asy
   }
 });
 
+test("an older file can neither clear nor set a newer file's missing marker", async () => {
+  const { store, close } = freshStore();
+  try {
+    const dropped = feed.rows[0];
+    const rest = feed.rows.slice(1);
+    await importFeed(store, { ...importOptions(feed.rows, T0), checkedAt: T0 });
+    // The newest file no longer lists the first row.
+    await importFeed(store, { ...importOptions(rest, T2), checkedAt: T2 });
+    const records = await store.listRecordsByProvider(PETRA_PROVIDER);
+    const gone = records.find((r) => r.sourceId === dropped.sourceId);
+    assert.equal(gone.sourceMissingSince, T2);
+    // An older file that still lists it doesn't bring it back.
+    await importFeed(store, { ...importOptions(feed.rows, T2 + 1000), checkedAt: T1 });
+    assert.equal((await store.getRecord(gone.gsId)).sourceMissingSince, T2);
+    // An older file that leaves out a row the newest file saw doesn't mark it missing.
+    const kept = records.find((r) => r.gsId !== gone.gsId);
+    const withoutKept = feed.rows.filter((row) => row.sourceId !== kept.sourceId);
+    await importFeed(store, { ...importOptions(withoutKept, T2 + 2000), checkedAt: T1 });
+    assert.equal((await store.getRecord(kept.gsId)).sourceMissingSince, null);
+  } finally {
+    close();
+  }
+});
+
 test("acceptance 3: changed-row re-import files proposals only — approved values and rejected state are untouchable", async () => {
   const { store, close } = freshStore();
   try {
