@@ -122,6 +122,16 @@ function pendingProposalKey(gsId: string, changes: FieldChange[]): string {
 export async function importFeed(store: InventoryStore, options: ImportFeedOptions): Promise<ImportRun> {
   const { sourceProvider, sourceRef, rows, now } = options;
   const checkedAt = options.checkedAt ?? now;
+  // A newer file (full import or stock refresh) was already applied. Anything
+  // it found, such as a parked cost rise or a row gone missing, is newer than
+  // this file, so this file must not renew stock checks or clear markers.
+  const newest = await store.newestCompletedSourceTime(sourceProvider);
+  if (newest !== null && newest > checkedAt) {
+    throw new Error(
+      `A newer ${sourceProvider} file (${new Date(newest).toISOString()}) was already applied; ` +
+        `this one is from ${new Date(checkedAt).toISOString()}, so nothing was imported.`,
+    );
+  }
   const runId = `run_${globalThis.crypto.randomUUID()}`;
   const run: ImportRun = {
     id: runId,

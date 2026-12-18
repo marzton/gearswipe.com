@@ -164,7 +164,10 @@ test("re-importing an older file never moves a newer stock check backwards", asy
   const { store, close } = freshStore();
   try {
     await importFeed(store, { ...importOptions(feed.rows, T1), checkedAt: T1 });
-    await importFeed(store, { ...importOptions(feed.rows, T1 + 1000), checkedAt: T0 });
+    await assert.rejects(
+      importFeed(store, { ...importOptions(feed.rows, T1 + 1000), checkedAt: T0 }),
+      /newer petra file .* was already applied/,
+    );
     const [record] = await store.listRecordsByProvider(PETRA_PROVIDER);
     assert.equal(record.availabilityCheckedAt, T1);
   } finally {
@@ -178,11 +181,27 @@ test("an older file's changed values never land under a newer stock check", asyn
     await importFeed(store, { ...importOptions(feed.rows, T1), checkedAt: T2 });
     const [first] = feed.rows;
     const older = feed.rows.map((r) => (r === first ? { ...r, qtyOnHand: (r.qtyOnHand ?? 0) + 7 } : r));
-    const run = await importFeed(store, { ...importOptions(older, T2 + 1000), checkedAt: T1 });
+    await assert.rejects(importFeed(store, { ...importOptions(older, T2 + 1000), checkedAt: T1 }), /already applied/);
     const record = await store.getRecordBySourceKey(PETRA_PROVIDER, first.sourceId);
     assert.equal(record.qtyOnHand, first.qtyOnHand);
     assert.equal(record.availabilityCheckedAt, T2);
-    assert.equal(run.rowsSkipped >= 1, true);
+  } finally {
+    close();
+  }
+});
+
+test("a newer stock refresh blocks an older full import, even when it only parked changes", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, { ...importOptions(feed.rows, T0), checkedAt: T0 });
+    // A newer file's cost rise is parked for review; the stock check stays at T0.
+    const [first] = feed.rows;
+    const raised = feed.rows.map((r) => (r === first ? { ...r, dealerCostCents: r.dealerCostCents + 5000 } : r));
+    await importFeed(store, { ...importOptions(raised, T2), checkedAt: T2 });
+    // An older file matching the stored values can't renew the stock check.
+    await assert.rejects(importFeed(store, { ...importOptions(feed.rows, T2 + 1000), checkedAt: T1 }), /already applied/);
+    const record = await store.getRecordBySourceKey(PETRA_PROVIDER, first.sourceId);
+    assert.notEqual(record.availabilityCheckedAt, T1);
   } finally {
     close();
   }
@@ -201,13 +220,13 @@ test("an older file can neither clear nor set a newer file's missing marker", as
     assert.equal(gone.sourceMissingSince, T2);
     // An older file that still lists it doesn't bring it back or re-date its check.
     const checkedBefore = (await store.getRecord(gone.gsId)).availabilityCheckedAt;
-    await importFeed(store, { ...importOptions(feed.rows, T2 + 1000), checkedAt: T1 });
+    await assert.rejects(importFeed(store, { ...importOptions(feed.rows, T2 + 1000), checkedAt: T1 }), /already applied/);
     assert.equal((await store.getRecord(gone.gsId)).sourceMissingSince, T2);
     assert.equal((await store.getRecord(gone.gsId)).availabilityCheckedAt, checkedBefore);
     // An older file that leaves out a row the newest file saw doesn't mark it missing.
     const kept = records.find((r) => r.gsId !== gone.gsId);
     const withoutKept = feed.rows.filter((row) => row.sourceId !== kept.sourceId);
-    await importFeed(store, { ...importOptions(withoutKept, T2 + 2000), checkedAt: T1 });
+    await assert.rejects(importFeed(store, { ...importOptions(withoutKept, T2 + 2000), checkedAt: T1 }), /already applied/);
     assert.equal((await store.getRecord(kept.gsId)).sourceMissingSince, null);
   } finally {
     close();
