@@ -10,8 +10,7 @@ import {
   storeProducts,
   type StoreProduct,
 } from "../lib/store-catalog";
-import { StoreProductCard } from "./product-card";
-import { buttonClasses } from "./ui/button";
+import { useDropshipAddToCart } from "./use-dropship-checkout";
 
 type StorefrontCatalogProps = {
   eyebrow: string;
@@ -22,6 +21,21 @@ type StorefrontCatalogProps = {
 };
 
 const FCC_MARKER = "FCC notice:";
+
+/** Buy now on a shop card for a listed dropship item: adds it to the cart with the spray. */
+function CardDropshipButton({ productId, label }: { productId: string; label: string }) {
+  const { busy, add } = useDropshipAddToCart(productId);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={add}
+      className="touch-manipulation border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
+    >
+      {label}
+    </button>
+  );
+}
 
 /** Listed inventory sold through GearSwipe checkout or a cleared external link. */
 function isBuyableHere(product: StoreProduct): boolean {
@@ -99,7 +113,8 @@ export function StorefrontCatalog({
     };
   }, [products]);
 
-  const buyNow = async (productId: string, endpoint = "/api/store/checkout") => {
+  const buyNow = async (productId: string) => {
+    const endpoint = "/api/store/checkout";
     setBuying(productId);
     setBuyError(null);
     try {
@@ -203,25 +218,28 @@ export function StorefrontCatalog({
       </div>
 
       {product.imageUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={product.imageUrl}
-          alt={product.name}
-          loading="lazy"
-          className="mt-4 aspect-square w-full border border-[#ededeb] object-cover"
-        />
+        // The image and the name both open the item's own product page.
+        <Link
+          href={`/shop/${encodeURIComponent(product.id)}`}
+          className="mt-4 block"
+          aria-label={`View ${product.name}`}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={product.imageUrl}
+            alt=""
+            loading="lazy"
+            className="aspect-square w-full border border-[#ededeb] object-cover"
+          />
+        </Link>
       ) : null}
 
       <div className="flex flex-1 flex-col justify-between gap-4 pt-4">
         <div>
           <h4 className="text-lg font-medium leading-snug text-[#111111] sm:text-xl">
-            {product.actionType === "dropship" ? (
-              <Link href={`/shop/${encodeURIComponent(product.id)}`} className="hover:underline">
-                {product.name}
-              </Link>
-            ) : (
-              product.name
-            )}
+            <Link href={`/shop/${encodeURIComponent(product.id)}`} className="hover:underline">
+              {product.name}
+            </Link>
           </h4>
           <ProductDescription text={product.description} />
         </div>
@@ -259,18 +277,11 @@ export function StorefrontCatalog({
                 Sold out
               </span>
             ) : (
-              <button
-                type="button"
-                disabled={buying === product.id}
-                onClick={() => buyNow(product.id, "/api/store/dropship-checkout")}
-                className="border border-[#111111] bg-[#111111] px-3 py-2 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60"
-              >
-                {buying === product.id ? "Starting…" : product.actionLabel}
-              </button>
+              <CardDropshipButton productId={product.id} label={product.actionLabel} />
             )
           ) : product.actionType === "quote" ? (
             <Link
-              href="/build/custom-pc"
+              href="/shop#contact"
               className="border border-[#111111] px-3 py-2 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
             >
               {product.actionLabel}
@@ -306,13 +317,6 @@ export function StorefrontCatalog({
       </div>
     </article>
   );
-
-  return (
-    <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:items-start">
-      <div className="min-w-0 border border-[#deded7] bg-white p-5 sm:p-6 lg:sticky lg:top-24">
-        <p className="text-[11px] uppercase tracking-[0.24em] text-[#7a7a74]">{eyebrow}</p>
-        <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">{title}</h2>
-        <p className="mt-3 max-w-2xl text-sm leading-7 text-[#5f5f59]">{description}</p>
 
   return (
     <section className="grid gap-10">
@@ -408,9 +412,6 @@ export function StorefrontCatalog({
               Open cart and checkout
             </Link>
           </div>
-          <Link href="/cart" className={buttonClasses({ size: "lg", className: "shrink-0" })}>
-            Open cart and checkout
-          </Link>
         </div>
       ) : null}
     </section>

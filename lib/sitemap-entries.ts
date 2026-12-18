@@ -7,7 +7,6 @@ export const STATIC_SITEMAP_PATHS = [
   "",
   "/shop",
   "/blog",
-  "/build/custom-pc",
   "/cart",
   "/rewards",
   "/signup",

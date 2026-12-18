@@ -73,7 +73,7 @@ export type DropshipAdminResult =
 export type StripeRefundClient = StripeClientLike & {
   refunds: {
     create(
-      params: { payment_intent: string; metadata?: Record<string, string> },
+      params: { payment_intent: string; amount?: number; metadata?: Record<string, string> },
       options?: { idempotencyKey?: string },
     ): Promise<{ id: string; status?: string | null }>;
   };
@@ -399,10 +399,28 @@ export async function cancelDropshipOrder(
     return fail("invalid_transition", "This order has no Stripe payment to refund.");
   }
 
+  // A line of a cart paid in one Stripe payment refunds only its own price
+  // and its share of the tax; a single-item order refunds the whole payment.
+  let amount: number | undefined;
+  if (order.checkout_id) {
+    const siblings = await db
+      .prepare("SELECT COUNT(*) AS n FROM gearswipe_dropship_orders WHERE checkout_id = ?")
+      .bind(order.checkout_id)
+      .first<{ n: number }>();
+    if (Number(siblings?.n ?? 0) > 1) {
+      amount =
+        typeof order.total_cents === "number" ? order.total_cents : order.amount_cents + (order.tax_cents ?? 0);
+    }
+  }
+
   const refund = await stripe.refunds.create(
     {
       payment_intent: order.stripe_payment_intent,
-      metadata: { gearswipe_dropship_order_id: order.id },
+      ...(amount !== undefined ? { amount } : {}),
+      metadata: {
+        gearswipe_dropship_order_id: order.id,
+        ...(order.checkout_id ? { gearswipe_dropship_checkout_id: order.checkout_id } : {}),
+      },
     },
     { idempotencyKey: `refund-${order.id}` },
   );
@@ -434,4 +452,53 @@ export async function cancelDropshipOrder(
     .bind(refund.id, now, raced, raced, id)
     .run();
   return explainNoChange(db, id);
+}
+
+export type DropshipCheckoutCancelResult =
+  | { ok: true; orders: DropshipOrderAdminRow[]; skipped: DropshipOrderAdminRow[] }
+  | Extract<DropshipAdminResult, { ok: false }>;
+
+/**
+ * Cancel (and optionally refund) every line of a cart order paid in one
+ * Stripe payment, from any one of its lines. Each line is cancelled as on
+ * its own (its own refund, idempotency key and note); lines already
+ * shipped, cancelled or refunded are left as they are and reported in
+ * `skipped`. A single-item order is just that order.
+ */
+export async function cancelDropshipCheckout(
+  db: D1Like,
+  stripe: StripeRefundClient | null,
+  id: string,
+  input: { refund: boolean; reason?: string; now?: number },
+): Promise<DropshipCheckoutCancelResult> {
+  const order = await getOrder(db, id);
+  if (!order) return { ok: false, code: "not_found", message: "Order not found." };
+  const lines = order.checkout_id
+    ? ((
+        await db
+          .prepare("SELECT * FROM gearswipe_dropship_orders WHERE checkout_id = ? ORDER BY (stripe_session_id IS NULL), created_at, rowid")
+          .bind(order.checkout_id)
+          .all<DropshipOrderAdminRow>()
+      ).results ?? [order])
+    : [order];
+
+  const orders: DropshipOrderAdminRow[] = [];
+  const skipped: DropshipOrderAdminRow[] = [];
+  for (const line of lines) {
+    if (!(CANCELLABLE_FROM as readonly string[]).includes(line.status)) {
+      skipped.push(line);
+      continue;
+    }
+    const result = await cancelDropshipOrder(db, stripe, line.id, input);
+    if (!result.ok) {
+      if (orders.length === 0) return result;
+      skipped.push((await getOrder(db, line.id)) ?? line);
+      continue;
+    }
+    orders.push(result.order);
+  }
+  if (orders.length === 0) {
+    return { ok: false, code: "invalid_transition", message: "No item in this order can be cancelled." };
+  }
+  return { ok: true, orders, skipped };
 }
