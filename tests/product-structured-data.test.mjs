@@ -114,6 +114,7 @@ const availabilityMigrations = [
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
   "0017_dropship_order_tax.sql",
+  "0018_dropship_checkout_groups.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 function createDb() {

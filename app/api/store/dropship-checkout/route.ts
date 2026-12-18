@@ -1,6 +1,8 @@
 import { getRuntimeEnv } from "@/db";
 import {
+  createDropshipCartCheckoutSession,
   createDropshipCheckoutSession,
+  DROPSHIP_CART_MAX_ITEMS,
   DropshipCheckoutError,
   CHECKOUT_COOKIE,
   checkoutHoldOwner,
@@ -30,8 +32,9 @@ const STATUS_BY_CODE: Record<DropshipCheckoutError["code"], number> = {
 };
 
 /**
- * Start Stripe Checkout for one listed dropship item. Body: { productId }
- * (the inventory gs_id). The price, eligibility and stock all come from
+ * Start Stripe Checkout for listed dropship items. Body: { productId }
+ * (one inventory gs_id) or { productIds: [...] } (a whole cart, paid in
+ * one Stripe Checkout; see createDropshipCartCheckoutSession). The price, eligibility and stock all come from
  * the database (lib/dropship-checkout.ts). Off unless
  * DROPSHIP_CHECKOUT_ENABLED is "1"; test-mode Stripe keys only.
  */
@@ -51,9 +54,22 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = (await request.json().catch(() => null)) as { productId?: unknown; returnTo?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as {
+    productId?: unknown;
+    productIds?: unknown;
+    returnTo?: unknown;
+  } | null;
   const gsId = typeof body?.productId === "string" ? body.productId : "";
-  if (!gsId) {
+  const cartIds = Array.isArray(body?.productIds)
+    ? body.productIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+    : null;
+  if (cartIds && (cartIds.length === 0 || cartIds.length > DROPSHIP_CART_MAX_ITEMS)) {
+    return Response.json(
+      { ok: false, code: "invalid_request", message: `Check out 1 to ${DROPSHIP_CART_MAX_ITEMS} items at a time.` },
+      { status: 400 },
+    );
+  }
+  if (!gsId && !cartIds) {
     return Response.json(
       { ok: false, code: "invalid_request", message: "productId is required." },
       { status: 400 },
@@ -70,17 +86,28 @@ export async function POST(request: Request) {
     const existingCookie = readCheckoutCookie(request.headers.get("cookie"));
     const cookieValue = existingCookie ?? newCheckoutCookieValue();
     const holdOwner = await checkoutHoldOwner(cookieValue);
-    const result = await createDropshipCheckoutSession({
-      db,
-      stripe,
-      gsId,
-      origin,
-      livemode,
-      holdKey,
-      holdOwner,
-      automaticTax: isStripeTaxEnabled(),
-      returnTo: body?.returnTo === "cart" ? "cart" : "product",
-    });
+    const result = cartIds
+      ? await createDropshipCartCheckoutSession({
+          db,
+          stripe,
+          gsIds: cartIds,
+          origin,
+          livemode,
+          holdKey,
+          holdOwner,
+          automaticTax: isStripeTaxEnabled(),
+        })
+      : await createDropshipCheckoutSession({
+          db,
+          stripe,
+          gsId,
+          origin,
+          livemode,
+          holdKey,
+          holdOwner,
+          automaticTax: isStripeTaxEnabled(),
+          returnTo: body?.returnTo === "cart" ? "cart" : "product",
+        });
     const response = Response.json({ ok: true, url: result.url, orderId: result.order.id });
     if (!existingCookie) {
       // First-party, not readable by page scripts; marks this browser's own
@@ -94,7 +121,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof DropshipCheckoutError) {
       return Response.json(
-        { ok: false, code: error.code, message: error.message },
+        { ok: false, code: error.code, message: error.message, productId: error.productId },
         { status: STATUS_BY_CODE[error.code] },
       );
     }

@@ -25,6 +25,9 @@ import {
   recordPaidDropshipSession,
   shouldSendPaidOrderEmails,
   checkDropshipBuyable,
+  createDropshipCartCheckoutSession,
+  allocateTaxCents,
+  getDropshipOrderLines,
 } from "../lib/dropship-checkout.ts";
 import { listedRowToStoreProduct, loadListedInventoryProducts } from "../lib/shop-catalog.ts";
 
@@ -36,6 +39,7 @@ const migrations = [
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
   "0017_dropship_order_tax.sql",
+  "0018_dropship_checkout_groups.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -636,4 +640,182 @@ test("a checkout started from the cart sends Stripe's Back link to the cart", as
   const again = insertRecord(sqlite);
   await createDropshipCheckoutSession({ db, stripe, gsId: again.gs_id, origin: "https://g.example", now: NOW });
   assert.equal(stripe.created[1].cancel_url, `https://g.example/shop/${again.gs_id}`);
+});
+
+const cartRows = (sqlite) =>
+  sqlite.prepare("SELECT * FROM gearswipe_dropship_orders ORDER BY rowid").all();
+
+test("a whole cart pays in one Stripe Checkout, one order line per item", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite, { approved_selling_price_cents: 25000 });
+  const b = insertRecord(sqlite, { approved_selling_price_cents: 30000 });
+  const stripe = fakeStripe();
+  const result = await createDropshipCartCheckoutSession({
+    db,
+    stripe,
+    gsIds: [a.gs_id, b.gs_id, a.gs_id],
+    origin: "https://g.example",
+    now: NOW,
+  });
+
+  assert.equal(stripe.created.length, 1);
+  const params = stripe.created[0];
+  assert.deepEqual(
+    params.line_items.map((item) => [item.price_data.product_data.name, item.price_data.unit_amount, item.quantity]),
+    [
+      [a.gs_title, 25000, 1],
+      [b.gs_title, 30000, 1],
+    ],
+  );
+  assert.equal(params.cancel_url, "https://g.example/cart");
+  assert.equal(params.allow_promotion_codes, false);
+
+  const rows = cartRows(sqlite);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.status === "pending" && row.checkout_id === rows[0].checkout_id));
+  assert.match(rows[0].checkout_id, /^dsc_/);
+  assert.equal(rows[0].stripe_session_id, result.sessionId);
+  assert.equal(rows[1].stripe_session_id, null);
+  assert.equal(params.metadata.gearswipe_dropship_order_id, rows[0].id);
+  assert.equal(params.metadata.gearswipe_dropship_checkout_id, rows[0].checkout_id);
+  assert.equal(result.lines.length, 2);
+});
+
+test("one sold-out item frees the whole cart and never reaches Stripe", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite);
+  const gone = insertRecord(sqlite, { qty_on_hand: 1 });
+  await createDropshipCheckoutSession({ db, stripe: fakeStripe(), gsId: gone.gs_id, origin: "https://g.example", now: NOW });
+  const stripe = fakeStripe();
+  await assert.rejects(
+    createDropshipCartCheckoutSession({ db, stripe, gsIds: [a.gs_id, gone.gs_id], origin: "https://g.example", now: NOW }),
+    (error) => error.code === "sold_out" && error.productId === gone.gs_id,
+  );
+  assert.equal(stripe.created.length, 0);
+  const cartLines = cartRows(sqlite).filter((row) => row.checkout_id);
+  assert.equal(cartLines.length, 1);
+  assert.equal(cartLines[0].status, "expired");
+});
+
+test("a stale stock check on any cart item stops the cart and names the item", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite);
+  const stale = insertRecord(sqlite, { availability_checked_at: NOW - (DROPSHIP_STOCK_MAX_AGE_DAYS + 1) * DAY });
+  await assert.rejects(
+    createDropshipCartCheckoutSession({ db, stripe: fakeStripe(), gsIds: [a.gs_id, stale.gs_id], origin: "https://g.example", now: NOW }),
+    (error) => error.code === "stock_check_stale" && error.productId === stale.gs_id,
+  );
+  assert.equal(cartRows(sqlite).length, 0);
+});
+
+test("a cart counts as one open checkout toward the network cap", async () => {
+  const { sqlite, db } = createDb();
+  const ids = Array.from({ length: DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER + 1 }, () => insertRecord(sqlite).gs_id);
+  const holdKey = await shopperHoldKey("203.0.113.9", "secret");
+  const result = await createDropshipCartCheckoutSession({
+    db,
+    stripe: fakeStripe(),
+    gsIds: ids,
+    origin: "https://g.example",
+    now: NOW,
+    holdKey,
+  });
+  assert.equal(result.lines.length, ids.length);
+});
+
+test("a cart of one item takes the single-item checkout", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite);
+  const stripe = fakeStripe();
+  await createDropshipCartCheckoutSession({ db, stripe, gsIds: [a.gs_id], origin: "https://g.example", now: NOW });
+  const [row] = cartRows(sqlite);
+  assert.equal(row.checkout_id, null);
+  assert.equal(stripe.created[0].metadata.gearswipe_dropship_checkout_id, undefined);
+  assert.equal(stripe.created[0].cancel_url, "https://g.example/cart");
+});
+
+test("tax splits across cart lines to the cent", () => {
+  assert.deepEqual(allocateTaxCents([25000, 30000], 4400), [2000, 2400]);
+  assert.deepEqual(allocateTaxCents([1000, 1000, 1000], 100), [33, 33, 34]);
+  assert.deepEqual(allocateTaxCents([500], 0), [0]);
+});
+
+test("a paid cart session marks every line paid, with its share of the tax", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite, { approved_selling_price_cents: 25000 });
+  const b = insertRecord(sqlite, { approved_selling_price_cents: 30000 });
+  const started = await createDropshipCartCheckoutSession({
+    db,
+    stripe: fakeStripe(),
+    gsIds: [a.gs_id, b.gs_id],
+    origin: "https://g.example",
+    now: NOW,
+  });
+  const session = {
+    id: started.sessionId,
+    payment_status: "paid",
+    payment_intent: "pi_cart_1",
+    amount_subtotal: 55000,
+    amount_total: 59400,
+    total_details: { amount_tax: 4400 },
+    currency: "usd",
+    metadata: {
+      gearswipe_dropship_order_id: started.order.id,
+      gearswipe_dropship_checkout_id: started.order.checkout_id,
+    },
+    customer_details: { email: "buyer@example.com", name: "Pat Buyer" },
+    shipping_details: { name: "Pat Buyer", address: { line1: "1 Main St", city: "Islip", state: "NY", postal_code: "11751", country: "US" } },
+  };
+  assert.equal(isDropshipSession(session), true);
+  const paid = await recordPaidDropshipSession(db, session, NOW + 1000);
+  assert.equal(paid.status, "paid");
+  assert.equal(paid.firstTime, true);
+  assert.equal(paid.paymentWarning, null);
+  assert.equal(paid.lines.length, 2);
+  assert.equal(paid.order.id, started.order.id);
+  const rows = cartRows(sqlite);
+  assert.deepEqual(rows.map((row) => [row.status, row.tax_cents, row.total_cents, row.stripe_payment_intent]), [
+    ["paid", 2000, 27000, "pi_cart_1"],
+    ["paid", 2400, 32400, "pi_cart_1"],
+  ]);
+  assert.ok(rows.every((row) => row.buyer_email === "buyer@example.com"));
+
+  const again = await recordPaidDropshipSession(db, session, NOW + 2000);
+  assert.equal(again.firstTime, false);
+  assert.equal((await getDropshipOrderLines(db, paid.order)).length, 2);
+});
+
+test("a cart paid with a different total is flagged against the cart's sum", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite, { approved_selling_price_cents: 25000 });
+  const b = insertRecord(sqlite, { approved_selling_price_cents: 30000 });
+  const started = await createDropshipCartCheckoutSession({ db, stripe: fakeStripe(), gsIds: [a.gs_id, b.gs_id], origin: "https://g.example", now: NOW });
+  const paid = await recordPaidDropshipSession(
+    db,
+    { id: started.sessionId, payment_status: "paid", amount_subtotal: 25000, amount_total: 25000, currency: "usd", metadata: { gearswipe_dropship_order_id: started.order.id } },
+    NOW + 1000,
+  );
+  assert.match(paid.paymentWarning ?? "", /25000 cents before tax, but the order's price is 55000 cents/);
+});
+
+test("an expired cart session frees every line", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite);
+  const b = insertRecord(sqlite);
+  const started = await createDropshipCartCheckoutSession({ db, stripe: fakeStripe(), gsIds: [a.gs_id, b.gs_id], origin: "https://g.example", now: NOW });
+  await expireDropshipSession(db, { id: started.sessionId, metadata: { gearswipe_dropship_order_id: started.order.id } }, NOW + 1000);
+  assert.deepEqual(cartRows(sqlite).map((row) => row.status), ["expired", "expired"]);
+});
+
+test("a new cart checkout in the same browser closes that browser's earlier cart", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertRecord(sqlite);
+  const b = insertRecord(sqlite);
+  const holdOwner = await checkoutHoldOwner("0123456789abcdef0123456789abcdef");
+  const stripe = fakeStripe();
+  const first = await createDropshipCartCheckoutSession({ db, stripe, gsIds: [a.gs_id, b.gs_id], origin: "https://g.example", now: NOW, holdOwner });
+  await createDropshipCartCheckoutSession({ db, stripe, gsIds: [a.gs_id, b.gs_id], origin: "https://g.example", now: NOW + 1000, holdOwner });
+  assert.ok(stripe.expired.includes(first.sessionId));
+  const firstLines = cartRows(sqlite).filter((row) => row.checkout_id === first.order.checkout_id);
+  assert.deepEqual(firstLines.map((row) => row.status), ["expired", "expired"]);
 });

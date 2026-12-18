@@ -139,3 +139,13 @@ test("top menu no longer lists Journal or Build a PC", () => {
   assert.doesNotMatch(nav, /Journal|Build a PC/);
   assert.match(nav, /label: "Shop"/);
 });
+
+test("the cart pays for every gear item in one checkout", () => {
+  const cart = read("app/cart/page.tsx");
+  assert.match(cart, /startDropshipCheckout\(\s*gearLines\.map\(\(line\) => line\.productId\)/);
+  assert.match(cart, /if \(paying \|\| gearLines\.length === 0\) return;/);
+  const route = read("app/api/store/dropship-checkout/route.ts");
+  assert.match(route, /createDropshipCartCheckoutSession/);
+  const webhook = read("app/api/stripe/webhook/route.ts");
+  assert.match(webhook, /lines: result\.lines/);
+});

@@ -21,6 +21,8 @@ type OrderState =
       tracking?: { carrier: string; number: string; url: string | null } | null;
       productName: string;
       amountCents: number;
+      /** Each item of a cart paid in one checkout. */
+      items?: Array<{ productId: string; productName: string; amountCents: number }>;
       status: string;
       licenseKey: string | null;
     };
@@ -52,6 +54,7 @@ export default function CheckoutSuccessPage() {
             order: {
               kind?: "license" | "dropship";
               productId?: string;
+              items?: Array<{ productId: string; productName: string; amountCents: number }>;
               number?: string;
               testMode?: boolean;
               tracking?: { carrier: string; number: string; url: string | null } | null;
@@ -65,12 +68,13 @@ export default function CheckoutSuccessPage() {
           const kind = data.order.kind === "dropship" ? "dropship" : "license";
           // A paid gear item leaves the cart, so the cart only holds what
           // is still to pay for.
-          if (
-            kind === "dropship" &&
-            data.order.productId &&
-            ["paid", "ordered_with_supplier", "shipped"].includes(data.order.status)
-          ) {
-            removeFromCart(data.order.productId);
+          if (kind === "dropship" && ["paid", "ordered_with_supplier", "shipped"].includes(data.order.status)) {
+            const paidIds = data.order.items?.length
+              ? data.order.items.map((item) => item.productId)
+              : data.order.productId
+                ? [data.order.productId]
+                : [];
+            for (const id of paidIds) removeFromCart(id);
           }
           const settled =
             kind === "dropship"
@@ -85,6 +89,7 @@ export default function CheckoutSuccessPage() {
               tracking: data.order.tracking ?? null,
               productName: data.order.productName,
               amountCents: data.order.amountCents,
+              items: data.order.items,
               status: data.order.status,
               licenseKey: data.order.licenseKey,
             });
@@ -98,6 +103,7 @@ export default function CheckoutSuccessPage() {
             tracking: data.order.tracking ?? null,
             productName: data.order.productName,
             amountCents: data.order.amountCents,
+            items: data.order.items,
             status: data.order.status,
             licenseKey: null,
           });
@@ -138,8 +144,20 @@ export default function CheckoutSuccessPage() {
 
                 {state.phase === "ready" ? (
                   <div className="grid gap-4">
+                    {state.items && state.items.length > 1 ? (
+                      <ul className="grid gap-2 border-b border-border pb-3">
+                        {state.items.map((item) => (
+                          <li key={item.productId} className="flex items-center justify-between gap-4">
+                            <span className="text-sm text-muted-foreground">{item.productName}</span>
+                            <Price label={formatMoney(item.amountCents)} className="text-sm" />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                     <div className="flex items-center justify-between border-b border-border pb-3">
-                      <span className="text-sm text-muted-foreground">{state.productName}</span>
+                      <span className="text-sm text-muted-foreground">
+                        {state.items && state.items.length > 1 ? "Items total" : state.productName}
+                      </span>
                       <Price label={formatMoney(state.amountCents)} className="text-sm" />
                     </div>
 

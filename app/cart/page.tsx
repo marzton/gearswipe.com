@@ -35,11 +35,11 @@ export default function CartPage() {
   const [cartEntries, setCartEntries] = useState<CartEntry[]>([]);
   const [message, setMessage] = useState("Review your items.");
   const [loading, setLoading] = useState(false);
-  // Gear (listed supplier items) pays through Stripe Checkout, one item
-  // per checkout. `paying` stays set while the browser leaves for Stripe,
-  // so a second tap can't start a second checkout.
-  const [paying, setPaying] = useState<string | null>(null);
-  const [payError, setPayError] = useState<string | null>(null);
+  // Gear (listed supplier items) pays through one Stripe Checkout for the
+  // whole cart. `paying` stays set while the browser leaves for Stripe, so
+  // a second tap can't start a second checkout.
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState<{ message: string; productId: string | null } | null>(null);
 
   useEffect(() => {
     const syncCart = () => setCartEntries(readCart());
@@ -60,17 +60,20 @@ export default function CartPage() {
   const requestSubtotalCents = requestLines.reduce((sum, line) => sum + (line.lineTotalCents ?? 0), 0);
   const gearSubtotalCents = gearLines.reduce((sum, line) => sum + (line.lineTotalCents ?? 0), 0);
 
-  async function payForGear(productId: string) {
-    if (paying) return;
-    setPaying(productId);
+  async function payForGear() {
+    if (paying || gearLines.length === 0) return;
+    setPaying(true);
     setPayError(null);
-    const result = await startDropshipCheckout(productId, { returnTo: "cart" });
+    const result = await startDropshipCheckout(
+      gearLines.map((line) => line.productId),
+      { returnTo: "cart" },
+    );
     if ("url" in result) {
       window.location.assign(result.url);
       return;
     }
-    setPayError(result.message);
-    setPaying(null);
+    setPayError({ message: result.message, productId: result.productId ?? null });
+    setPaying(false);
   }
 
   async function submitCheckout(event: FormEvent<HTMLFormElement>) {
@@ -225,47 +228,40 @@ export default function CartPage() {
                     <div className="grid gap-2">
                       <h2 className="text-2xl sm:text-3xl">Pay for your gear</h2>
                       <p className="text-sm text-muted-foreground">
-                        Secure Stripe checkout. Price, tax and stock are confirmed there before you pay.
-                        {gearLines.length > 1 ? " Each item is paid for in its own checkout for now." : ""}
+                        One secure Stripe checkout for everything below. Price, tax and stock are confirmed
+                        there before you pay.
                       </p>
                     </div>
-                    {gearLines.length > 1 ? (
-                      <ul className="grid gap-3">
-                        {gearLines.map((line) => (
-                          <li key={line.productId} className="flex items-center justify-between gap-3">
-                            <span className="min-w-0 truncate text-sm">{line.name}</span>
-                            <Button
-                              type="button"
-                              size="sm"
-                              className="touch-manipulation shrink-0"
-                              disabled={paying !== null}
-                              onClick={() => payForGear(line.productId)}
-                            >
-                              {paying === line.productId ? "Opening…" : `Pay ${line.priceLabel}`}
-                            </Button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <>
-                        <div className="flex items-baseline justify-between gap-4">
-                          <span className="text-sm text-muted-foreground">Price</span>
-                          <Price label={formatMoney(gearSubtotalCents)} />
-                        </div>
-                        <Button
-                          type="button"
-                          size="lg"
-                          className="touch-manipulation"
-                          disabled={paying !== null}
-                          onClick={() => payForGear(gearLines[0].productId)}
-                        >
-                          {paying ? "Opening checkout…" : "Checkout"}
-                        </Button>
-                      </>
-                    )}
+                    <ul className="grid gap-2">
+                      {gearLines.map((line) => (
+                        <li key={line.productId} className="flex items-baseline justify-between gap-3">
+                          <span
+                            className={`min-w-0 truncate text-sm ${
+                              payError?.productId === line.productId ? "font-medium text-destructive" : ""
+                            }`}
+                          >
+                            {line.name}
+                          </span>
+                          <Price label={line.priceLabel} className="shrink-0 text-sm" />
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="flex items-baseline justify-between gap-4 border-t border-border pt-3">
+                      <span className="text-sm text-muted-foreground">Subtotal</span>
+                      <Price label={formatMoney(gearSubtotalCents)} />
+                    </div>
+                    <Button
+                      type="button"
+                      size="lg"
+                      className="touch-manipulation"
+                      disabled={paying}
+                      onClick={payForGear}
+                    >
+                      {paying ? "Opening checkout…" : "Checkout"}
+                    </Button>
                     {payError ? (
                       <p className="text-sm text-destructive" role="alert">
-                        {payError}
+                        {payError.message}
                       </p>
                     ) : null}
                   </section>

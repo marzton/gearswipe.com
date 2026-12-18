@@ -106,23 +106,34 @@ export function useDropshipAddToCart(productId: string) {
 }
 
 /**
- * Start the dropship Stripe Checkout for one cart item
- * (app/api/store/dropship-checkout). The server re-checks price, stock and
+ * Start the dropship Stripe Checkout (app/api/store/dropship-checkout) for
+ * one item, or for every gear item in the cart as one payment. The server re-checks price, stock and
  * eligibility and reserves the unit; this only asks.
  */
 export async function startDropshipCheckout(
-  productId: string,
+  productId: string | string[],
   options: { returnTo?: "cart" | "product" } = {},
-): Promise<{ url: string } | { message: string }> {
+): Promise<{ url: string } | { message: string; productId?: string | null }> {
   try {
     const response = await fetch("/api/store/dropship-checkout", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ productId, returnTo: options.returnTo ?? "product" }),
+      body: JSON.stringify(
+        Array.isArray(productId)
+          ? { productIds: productId }
+          : { productId, returnTo: options.returnTo ?? "product" },
+      ),
     });
-    const data = (await response.json().catch(() => null)) as { url?: string; message?: string } | null;
+    const data = (await response.json().catch(() => null)) as {
+      url?: string;
+      message?: string;
+      productId?: string | null;
+    } | null;
     if (response.ok && data?.url) return { url: data.url };
-    return { message: data?.message ?? "Checkout could not be started. Please try again." };
+    return {
+      message: data?.message ?? "Checkout could not be started. Please try again.",
+      productId: data?.productId ?? null,
+    };
   } catch {
     return { message: "Checkout could not be started. Please try again." };
   }

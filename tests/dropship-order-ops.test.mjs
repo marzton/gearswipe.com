@@ -31,6 +31,7 @@ const migrations = [
   "0015_dropship_order_ops.sql",
   "0016_dropship_hold_owner.sql",
   "0017_dropship_order_tax.sql",
+  "0018_dropship_checkout_groups.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 // 2026-12-15 15:00 Eastern.
@@ -490,4 +491,30 @@ test("FCC advisory: only in receipts for signal boosters", () => {
     SITE,
   );
   assert.ok(!shipped.text.includes("REGISTER THIS DEVICE"));
+});
+
+// ---------------------------------------------------------------------------
+// Cart orders: several lines paid in one Stripe payment
+// ---------------------------------------------------------------------------
+
+test("a dispute on a cart payment marks every line it paid for, and alerts once", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertOrder(sqlite, { checkout_id: "dsc_cart1", stripe_payment_intent: "pi_cart_dispute" });
+  const b = insertOrder(sqlite, {
+    checkout_id: "dsc_cart1",
+    stripe_session_id: null,
+    stripe_payment_intent: "pi_cart_dispute",
+  });
+  const mail = fakeSender();
+  const result = await handleDropshipDisputeEvent(
+    db,
+    "charge.dispute.created",
+    dispute({ payment_intent: "pi_cart_dispute" }),
+    mail.send,
+    NOW,
+  );
+  assert.equal(result.dispute, "recorded");
+  assert.equal(getRow(sqlite, a.id).stripe_dispute_id, "dp_test_1");
+  assert.equal(getRow(sqlite, b.id).stripe_dispute_id, "dp_test_1");
+  assert.equal(mail.calls.length, 1);
 });
