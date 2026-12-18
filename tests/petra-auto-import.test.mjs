@@ -11,6 +11,7 @@ import {
   importPetraMail,
   importPetraUrl,
   isAllowedPetraSender,
+  sendImportSummary,
   senderAuthenticated,
 } from "../lib/inventory/petra-auto-import.ts";
 
@@ -136,6 +137,17 @@ test("a message needs Cloudflare's pass for the sender's own domain", () => {
     ),
     false,
   );
+  // A sender's own results header on top hides any Cloudflare one below it.
+  assert.equal(
+    senderAuthenticated(
+      [
+        { key: "Authentication-Results", value: "mx.attacker.example; dkim=none" },
+        { key: "Authentication-Results", value: "mx.cloudflare.net; dkim=pass header.d=petra.com" },
+      ],
+      from,
+    ),
+    false,
+  );
   assert.equal(senderAuthenticated([], from), false);
 });
 
@@ -195,6 +207,16 @@ test("email from an unlisted or unauthenticated sender changes nothing", async (
   );
   assert.equal(spoofed.ok, false);
   assert.equal(db.batches.length, 0);
+  // Anyone can mail the address, so these refusals send no summary email.
+  let mailed = 0;
+  const send = async () => {
+    mailed += 1;
+    return { success: true };
+  };
+  assert.equal(stranger.untrustedSender, true);
+  assert.equal(await sendImportSummary(stranger, send, "https://gearswipe.com"), false);
+  assert.equal(await sendImportSummary(spoofed, send, "https://gearswipe.com"), false);
+  assert.equal(mailed, 0);
 });
 
 test("a file over 7 days old or stamped in the future is refused", async () => {
@@ -217,6 +239,15 @@ test("the feed link must be https and a failed fetch changes nothing", async () 
     fetcher: async () => new Response("nope", { status: 403 }),
   });
   assert.match(down.reason, /HTTP 403/);
+  const downgraded = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
+    now: NOW,
+    fetcher: async () => {
+      const r = new Response(FIXTURE);
+      Object.defineProperty(r, "url", { value: "http://feeds.example.com/prodlist.csv" });
+      return r;
+    },
+  });
+  assert.match(downgraded.reason, /isn't https/);
   const ok = await importPetraUrl(db, "https://feeds.example.com/prodlist.csv", {
     now: NOW,
     fetcher: async () => new Response(FIXTURE),

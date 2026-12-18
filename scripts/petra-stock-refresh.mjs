@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 
 import { parsePetraFeed } from "../lib/inventory/petra.ts";
 import {
+  FUTURE_STAMP_TOLERANCE_MS,
   decodePetraBytes,
   generatedStampToEpochMs,
   loadListed,
@@ -64,6 +65,14 @@ if (
   if (!now) {
     console.error(
       "The file has no readable 'Generated' stamp; pass --now <epoch-ms> for when Petra made it.",
+    );
+    process.exit(2);
+  }
+  // Same rule as the admin upload and the automatic import: a time in the
+  // future would keep checkout selling this snapshot past its time.
+  if (now > Date.now() + FUTURE_STAMP_TOLERANCE_MS) {
+    console.error(
+      `Refusing: the stock check time ${new Date(now).toISOString()} is in the future.`,
     );
     process.exit(2);
   }

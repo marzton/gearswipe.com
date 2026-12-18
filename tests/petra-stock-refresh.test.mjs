@@ -224,3 +224,30 @@ test("rejects a Generated stamp that names no real time", async () => {
     assert.equal(generatedStampToEpochMs(bad), null, bad);
   }
 });
+
+test("the command line refuses a file stamped in the future", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync: write, readFileSync: read } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "petra-future-"));
+  const fixture = read(new URL("./fixtures/petra-prodlist-2026-12-10.csv", import.meta.url), "latin1");
+  const nextYear = new Date().getUTCFullYear() + 1;
+  const future = fixture.replace(/"Generated","\d{2}-\d{2}-\d{4}"/, `"Generated","01-01-${nextYear}"`);
+  assert.notEqual(future, fixture);
+  write(join(dir, "prodlist.csv"), future, "latin1");
+  write(join(dir, "listed.json"), JSON.stringify([listedFor("PIOTSA2000LB")]));
+  const run = spawnSync(
+    process.execPath,
+    [
+      new URL("../scripts/petra-stock-refresh.mjs", import.meta.url).pathname,
+      "--file",
+      join(dir, "prodlist.csv"),
+      "--listed",
+      join(dir, "listed.json"),
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(run.status, 2, run.stderr);
+  assert.match(run.stderr, /in the future/);
+});

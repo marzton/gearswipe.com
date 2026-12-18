@@ -41,6 +41,11 @@ type Db = RefreshDb & Parameters<typeof loadListedFromDb>[0];
 
 export type PetraImportResult = {
   ok: boolean;
+  /**
+   * Set when mail was refused before its sender was trusted. Anyone can mail
+   * the feed address, so such refusals are only logged, never emailed on.
+   */
+  untrustedSender?: boolean;
   source: string;
   file: string;
   generated: string | null;
@@ -164,15 +169,20 @@ export function senderAuthenticated(
   const address = bareAddress(from);
   const domain = address.slice(address.lastIndexOf("@") + 1);
   if (!domain) return false;
+  // The topmost results header is the one our own mail server added; any
+  // lower one may come from the sender. Take the first, whoever it names,
+  // and trust it only if it is Cloudflare's.
   const trusted = headers.find((h) => {
     const key = h.key.toLowerCase();
-    if (key !== "authentication-results" && key !== "arc-authentication-results") return false;
-    // ARC results start with "i=N;" before the authserv-id.
-    const parts = h.value.split(";").map((p) => p.trim());
-    const authserv = (/^i=\d+$/i.test(parts[0] ?? "") ? parts[1] : parts[0]) ?? "";
-    return TRUSTED_AUTHSERV.test(authserv.split(/\s+/)[0] ?? "");
+    return key === "authentication-results" || key === "arc-authentication-results";
   });
   if (!trusted) return false;
+  {
+    // ARC results start with "i=N;" before the authserv-id.
+    const parts = trusted.value.split(";").map((p) => p.trim());
+    const authserv = (/^i=\d+$/i.test(parts[0] ?? "") ? parts[1] : parts[0]) ?? "";
+    if (!TRUSTED_AUTHSERV.test(authserv.split(/\s+/)[0] ?? "")) return false;
+  }
   const sameDomain = (value: string | undefined) => {
     if (!value) return false;
     const d = bareAddress(value).replace(/^.*@/, "").toLowerCase();
@@ -248,14 +258,20 @@ export async function importPetraMail(
   const from = bareAddress(parsed.from || "");
   const source = `email from ${from || bareAddress(message.from)}`;
   if (!from || !isAllowedPetraSender(from, allowList)) {
-    return refused(source, "-", "The From address isn't on the Petra feed sender list (PETRA_FEED_SENDERS).");
+    return {
+      ...refused(source, "-", "The From address isn't on the Petra feed sender list (PETRA_FEED_SENDERS)."),
+      untrustedSender: true,
+    };
   }
   if (!senderAuthenticated(parsed.headers, from)) {
-    return refused(
-      source,
-      "-",
-      "Cloudflare's checks didn't show a DKIM or DMARC pass for the From address's domain, so the sender can't be trusted.",
-    );
+    return {
+      ...refused(
+        source,
+        "-",
+        "Cloudflare's checks didn't show a DKIM or DMARC pass for the From address's domain, so the sender can't be trusted.",
+      ),
+      untrustedSender: true,
+    };
   }
   if (!parsed.csv) return refused(source, "-", "The message has no .csv attachment.");
   return importPetraFile(db, parsed.csv.bytes, parsed.csv.name, { source, now: opts.now });
@@ -285,6 +301,10 @@ export async function importPetraUrl(
     return refused(source, "-", `The feed link couldn't be reached: ${error instanceof Error ? error.message : "network error"}.`);
   }
   if (!response.ok) return refused(source, "-", `The feed link answered HTTP ${response.status}.`);
+  // A redirect must not take the download off https.
+  if (response.url && new URL(response.url).protocol !== "https:") {
+    return refused(source, "-", "The feed link redirected to an address that isn't https.");
+  }
   const name = parsed.pathname.split("/").pop() || "prodlist.csv";
   return importPetraFile(db, new Uint8Array(await response.arrayBuffer()), name, { source, now: opts.now });
 }
@@ -347,6 +367,7 @@ export async function sendImportSummary(
   send: MailSender,
   siteOrigin: string,
 ): Promise<boolean> {
+  if (result.untrustedSender) return false;
   const route = resolveMailRoute("Gearswipe", "support");
   if (!route.to.length) return false;
   const built = buildImportSummaryEmail(result, `${siteOrigin}/admin/stock`);
