@@ -49,6 +49,9 @@ const LAUNCH_ROWS = [
     "HiBoost F10GB-5S-BTW Home Lite In-Building Cellular Signal Booster for Home and Office Buildings up to 2,000 Sq. Ft., 5G, F10GB-5S-BTW"),
 ];
 
+/** The launch items sell through GearSwipe checkout (DROPSHIP_CHECKOUT_ENABLED="1"). */
+const SELLING = { dropshipCheckout: true };
+
 function cells(group, gsId) {
   const entry = group.products.find((p) => p.product.id === gsId);
   assert.ok(entry, `missing ${gsId}`);
@@ -61,7 +64,7 @@ test("compare reuses the /shop listing gates instead of copying them", () => {
 });
 
 test("the nine launch items group into three side-by-side tables, cheapest first", () => {
-  const groups = buildCompareGroups(LAUNCH_ROWS);
+  const groups = buildCompareGroups(LAUNCH_ROWS, SELLING);
   assert.deepEqual(groups.map((g) => g.id), ["car-stereos", "car-subwoofers", "cell-signal-boosters"]);
   assert.deepEqual(groups.map((g) => g.products.length), [4, 3, 2]);
   assert.deepEqual(
@@ -71,7 +74,7 @@ test("the nine launch items group into three side-by-side tables, cheapest first
 });
 
 test("stereo specs come straight from the supplier text", () => {
-  const [stereos] = buildCompareGroups(LAUNCH_ROWS);
+  const [stereos] = buildCompareGroups(LAUNCH_ROWS, SELLING);
   assert.deepEqual(cells(stereos, "inv_w3050"), {
     Screen: '6.8"',
     "Dash fit": "Double-DIN",
@@ -95,7 +98,7 @@ test("stereo specs come straight from the supplier text", () => {
 });
 
 test("subwoofer and booster specs, with unknowns left empty", () => {
-  const [, subs, boosters] = buildCompareGroups(LAUNCH_ROWS);
+  const [, subs, boosters] = buildCompareGroups(LAUNCH_ROWS, SELLING);
   assert.deepEqual(cells(subs, "inv_wx1210"), {
     "Driver size": '12"',
     "Peak power": "1,300 W",
@@ -119,7 +122,7 @@ test("model numbers are read from the supplier text", () => {
 });
 
 test("a category with a single listed product gets no table", () => {
-  const groups = buildCompareGroups(LAUNCH_ROWS.filter((r) => r.gs_id !== "inv_homelite"));
+  const groups = buildCompareGroups(LAUNCH_ROWS.filter((r) => r.gs_id !== "inv_homelite"), SELLING);
   assert.deepEqual(groups.map((g) => g.id), ["car-stereos", "car-subwoofers"]);
 });
 
@@ -140,8 +143,25 @@ test("specs and model come only from supplier text, never GearSwipe's edited cop
     row("inv_a", "Car stereos", 50000, "Stereo A", "", 'GearSwipe copy: DMH-X1000 with a 7-inch screen, CarPlay and Wi-Fi.'),
     row("inv_b", "Car stereos", 60000, "Stereo B", "Pioneer DMH-W3050NEX 6.8-In. 2-DIN Digital Car Stereo, CarPlay/Android Auto"),
   ];
-  const [stereos] = buildCompareGroups(rows);
+  const [stereos] = buildCompareGroups(rows, SELLING);
   const a = stereos.products.find((p) => p.product.id === "inv_a");
   assert.equal(a.model, null);
   assert.ok(a.cells.every((c) => c.value === null));
+});
+
+test("products a shopper can't buy right now are left out of the tables", () => {
+  // Checkout off and no external link: /shop shows these as "Not yet available".
+  assert.deepEqual(buildCompareGroups(LAUNCH_ROWS, { dropshipCheckout: false }), []);
+  // One stereo with a cleared external link is still not enough for a table.
+  const oneLinked = LAUNCH_ROWS.map((r) =>
+    r.gs_id === "inv_w3050" ? { ...r, external_purchase_url: "https://www.amazon.com/dp/example" } : r,
+  );
+  assert.deepEqual(buildCompareGroups(oneLinked, { dropshipCheckout: false }), []);
+  // Two buyable stereos make a table of just those two.
+  const twoLinked = oneLinked.map((r) =>
+    r.gs_id === "inv_wt5000" ? { ...r, external_purchase_url: "https://www.amazon.com/dp/example2" } : r,
+  );
+  const groups = buildCompareGroups(twoLinked, { dropshipCheckout: false });
+  assert.deepEqual(groups.map((g) => g.id), ["car-stereos"]);
+  assert.deepEqual(groups[0].products.map((p) => p.product.id), ["inv_w3050", "inv_wt5000"]);
 });

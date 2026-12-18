@@ -189,6 +189,14 @@ export function specText(row: { source_description?: string | null }): string {
   return row.source_description ?? "";
 }
 
+/** Sold through GearSwipe checkout, or an external listing with a cleared purchase link. */
+export function isBuyableNow(product: StoreProduct): boolean {
+  return (
+    product.actionType === "dropship" ||
+    (product.actionType === "external" && Boolean(product.externalPurchaseUrl))
+  );
+}
+
 export type CompareInventoryRow = ListedInventoryRow & { source_description?: string | null };
 
 /** Same gates as /shop, plus the supplier description the specs are read from. */
@@ -200,11 +208,8 @@ export function buildCompareGroups(
 ): CompareGroup[] {
   const groups: CompareGroup[] = [];
   for (const def of COMPARE_CATEGORIES) {
-    const matching = rows.filter(
-      (row) => (row.category ?? "").trim().toLowerCase() === def.category.toLowerCase(),
-    );
-    if (matching.length < 2) continue;
-    const products = matching
+    const products = rows
+      .filter((row) => (row.category ?? "").trim().toLowerCase() === def.category.toLowerCase())
       .map((row) => {
         const text = specText(row);
         return {
@@ -213,7 +218,10 @@ export function buildCompareGroups(
           cells: def.rows.map((rowDef) => ({ label: rowDef.label, value: rowDef.read(text) })),
         };
       })
+      // Only what a shopper can buy right now, the same rule /shop uses for its sections.
+      .filter(({ product }) => isBuyableNow(product))
       .sort((a, b) => (a.product.priceCents ?? 0) - (b.product.priceCents ?? 0));
+    if (products.length < 2) continue;
     // Drop a spec row no product states: an all-dash row tells the shopper nothing.
     const keep = def.rows.map((_, index) => products.some((p) => p.cells[index].value !== null));
     groups.push({
