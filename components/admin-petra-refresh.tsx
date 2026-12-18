@@ -95,7 +95,7 @@ export function AdminPetraRefresh() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <input
+        <input aria-label="Petra product list CSV file"
           type="file"
           accept=".csv,text/csv"
           disabled={busy}
