@@ -33,8 +33,6 @@
   --font-sans: var(--font-plex-sans);
   --font-mono: var(--font-plex-mono);
   --font-display: var(--font-oswald);
-}
-
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);

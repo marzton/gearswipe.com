@@ -308,13 +308,6 @@ export function StorefrontCatalog({
   );
 
   return (
-    <section className="grid gap-4 border-t border-[#deded7] py-8 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:items-start">
-      <div className="min-w-0 border border-[#deded7] bg-white p-5 sm:p-6 lg:sticky lg:top-24">
-        <p className="text-[11px] uppercase tracking-[0.24em] text-[#7a7a74]">{eyebrow}</p>
-        <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">{title}</h2>
-        <p className="mt-3 max-w-2xl text-sm leading-7 text-[#5f5f59]">{description}</p>
-
-  return (
     <section className="grid gap-10">
       <div className="grid gap-4">
         <div className="flex items-center justify-between">
