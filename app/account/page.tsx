@@ -5,7 +5,7 @@ import { SiteHeader } from "../../components/SiteHeader";
 import { SiteFooter } from "../../components/SiteFooter";
 import { getSiteSession } from "../../lib/site-session";
 import { ACCOUNT_HOME, ADMIN_HOME } from "../../lib/site-session-core";
-import { listRewardSignupsForEmail } from "../../lib/rewards-store";
+import { getRewardTotalsForEmail } from "../../lib/rewards-store";
 
 export const dynamic = "force-dynamic";
 
@@ -18,8 +18,7 @@ export default async function AccountPage() {
   const session = await getSiteSession({ headers: requestHeaders, hostname: host, logoutReturn: "/" });
   if (!session.authenticated) redirect(`/login?return=${encodeURIComponent(ACCOUNT_HOME)}`);
 
-  const rewards = await listRewardSignupsForEmail(session.user.email).catch(() => []);
-  const points = rewards.reduce((total, row) => total + (row.points ?? 0), 0);
+  const rewards = await getRewardTotalsForEmail(session.user.email).catch(() => ({ entries: 0, points: 0 }));
 
   return (
     <main className="min-h-screen bg-[#F2F0EA] text-[#111111]">
@@ -43,7 +42,7 @@ export default async function AccountPage() {
           </div>
           <div>
             <dt className={`${mono} text-[10px] uppercase tracking-[0.1em] text-[rgba(17,17,17,0.6)]`}>Rewards points</dt>
-            <dd className="mt-1">{rewards.length ? points : "Not a rewards member yet"}</dd>
+            <dd className="mt-1">{rewards.entries ? rewards.points : "Not a rewards member yet"}</dd>
           </div>
         </dl>
 
@@ -53,7 +52,7 @@ export default async function AccountPage() {
               Open the admin dashboard
             </Link>
           ) : null}
-          {!rewards.length ? (
+          {!rewards.entries ? (
             <Link href="/signup" className={`${mono} border border-[#111111] px-4 py-3 text-[11px] uppercase tracking-[0.08em]`}>
               Join rewards
             </Link>
