@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { formatMoney } from "../../../../lib/cart";
+import { formatMoney, removeFromCart } from "../../../../lib/cart";
+import { Price } from "../../../../components/product/price";
+import { ShopFooter, ShopNav } from "../../../../components/shop-chrome";
+import { buttonClasses } from "../../../../components/ui/button";
+import { Container } from "../../../../components/ui/container";
+import { Page } from "../../../../components/ui/page";
+import { Sections } from "../../../../components/ui/sections";
 
 type OrderState =
   | { phase: "loading" }
@@ -15,10 +21,17 @@ type OrderState =
       tracking?: { carrier: string; number: string; url: string | null } | null;
       productName: string;
       amountCents: number;
+      /** Each item of a cart paid in one checkout. */
+      items?: Array<{ productId: string; productName: string; amountCents: number }>;
       status: string;
       licenseKey: string | null;
     };
 
+/**
+ * Checkout success page restyled on the vercel/shop framework (MIT):
+ * shop chrome, layout primitives, and the mono price treatment.
+ * Order polling and delivery behavior is unchanged.
+ */
 export default function CheckoutSuccessPage() {
   const [state, setState] = useState<OrderState>({ phase: "loading" });
 
@@ -40,6 +53,8 @@ export default function CheckoutSuccessPage() {
           const data = (await response.json()) as {
             order: {
               kind?: "license" | "dropship";
+              productId?: string;
+              items?: Array<{ productId: string; productName: string; amountCents: number }>;
               number?: string;
               testMode?: boolean;
               tracking?: { carrier: string; number: string; url: string | null } | null;
@@ -51,6 +66,16 @@ export default function CheckoutSuccessPage() {
           };
           if (cancelled) return;
           const kind = data.order.kind === "dropship" ? "dropship" : "license";
+          // A paid gear item leaves the cart, so the cart only holds what
+          // is still to pay for.
+          if (kind === "dropship" && ["paid", "ordered_with_supplier", "shipped"].includes(data.order.status)) {
+            const paidIds = data.order.items?.length
+              ? data.order.items.map((item) => item.productId)
+              : data.order.productId
+                ? [data.order.productId]
+                : [];
+            for (const id of paidIds) removeFromCart(id);
+          }
           const settled =
             kind === "dropship"
               ? data.order.status !== "pending"
@@ -64,6 +89,7 @@ export default function CheckoutSuccessPage() {
               tracking: data.order.tracking ?? null,
               productName: data.order.productName,
               amountCents: data.order.amountCents,
+              items: data.order.items,
               status: data.order.status,
               licenseKey: data.order.licenseKey,
             });
@@ -77,6 +103,7 @@ export default function CheckoutSuccessPage() {
             tracking: data.order.tracking ?? null,
             productName: data.order.productName,
             amountCents: data.order.amountCents,
+            items: data.order.items,
             status: data.order.status,
             licenseKey: null,
           });
@@ -98,29 +125,41 @@ export default function CheckoutSuccessPage() {
   }, []);
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-12 sm:px-6">
-      <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Gearswipe</p>
-      <h1 className="mt-2 text-3xl font-semibold tracking-[-0.05em] text-[#111111]">
-        Payment received
-      </h1>
+    <div className="flex min-h-dvh flex-col">
+      <ShopNav />
+      <main className="flex flex-1 flex-col min-w-0">
+        <Page>
+          <Container>
+            <Sections>
+              <h1 className="text-3xl sm:text-4xl">Payment received</h1>
 
-      <section className="mt-6 border border-[#deded7] bg-white p-5 sm:p-6">
-        {state.phase === "loading" ? (
-          <p className="text-sm leading-7 text-[#5f5f59]">Confirming your order…</p>
-        ) : null}
+              <section className="max-w-3xl rounded-lg bg-accent p-5 sm:p-6">
+                {state.phase === "loading" ? (
+                  <p className="text-sm leading-6 text-muted-foreground">Confirming your order…</p>
+                ) : null}
 
-        {state.phase === "error" ? (
-          <p className="text-sm leading-7 text-[#5f5f59]">{state.message}</p>
-        ) : null}
+                {state.phase === "error" ? (
+                  <p className="text-sm leading-6 text-muted-foreground">{state.message}</p>
+                ) : null}
 
-        {state.phase === "ready" ? (
-          <div className="grid gap-4">
-            <div className="flex items-center justify-between border-b border-[#ededeb] pb-3">
-              <span className="text-sm text-[#5f5f59]">{state.productName}</span>
-              <span className="text-sm font-medium text-[#111111]">
-                {formatMoney(state.amountCents)}
-              </span>
-            </div>
+                {state.phase === "ready" ? (
+                  <div className="grid gap-4">
+                    {state.items && state.items.length > 1 ? (
+                      <ul className="grid gap-2 border-b border-border pb-3">
+                        {state.items.map((item) => (
+                          <li key={item.productId} className="flex items-center justify-between gap-4">
+                            <span className="text-sm text-muted-foreground">{item.productName}</span>
+                            <Price label={formatMoney(item.amountCents)} className="text-sm" />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    <div className="flex items-center justify-between border-b border-border pb-3">
+                      <span className="text-sm text-muted-foreground">
+                        {state.items && state.items.length > 1 ? "Items total" : state.productName}
+                      </span>
+                      <Price label={formatMoney(state.amountCents)} className="text-sm" />
+                    </div>
 
             {state.kind === "dropship" && state.testMode ? (
               <p className="border border-[#deded7] bg-[#fafaf8] px-3 py-2 text-sm text-[#111111]">
@@ -190,12 +229,16 @@ export default function CheckoutSuccessPage() {
         ) : null}
       </section>
 
-      <Link
-        href="/shop"
-        className="mt-6 inline-block border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626]"
-      >
-        Back to the shop
-      </Link>
-    </main>
+              <div>
+                <Link href="/shop" className={buttonClasses({ size: "lg" })}>
+                  Back to the shop
+                </Link>
+              </div>
+            </Sections>
+          </Container>
+        </Page>
+      </main>
+      <ShopFooter />
+    </div>
   );
 }

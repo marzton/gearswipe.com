@@ -11,6 +11,8 @@ type Props = {
   currentCarrierLabel?: string | null;
   currentTracking?: string | null;
   promisedShipDate?: string | null;
+  /** The order is one item of a cart paid in one Stripe payment. */
+  inCartOrder?: boolean;
 };
 
 const RESEND_OPTIONS: Array<{ value: string; label: string; statuses: string[] }> = [
@@ -56,6 +58,7 @@ export function AdminDropshipOrderActions({
   currentCarrierLabel,
   currentTracking,
   promisedShipDate,
+  inCartOrder = false,
 }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -152,10 +155,20 @@ export function AdminDropshipOrderActions({
 
   function onCancel(refund: boolean) {
     const question = refund
-      ? `Cancel ${orderLabel} and refund the buyer in full through Stripe? This can't be undone.`
+      ? inCartOrder
+        ? `Cancel ${orderLabel} and refund this item's price and tax through Stripe? This can't be undone.`
+        : `Cancel ${orderLabel} and refund the buyer in full through Stripe? This can't be undone.`
       : `Cancel ${orderLabel} without a refund? This can't be undone.`;
     if (!window.confirm(question)) return;
     void post({ action: "cancel", refund, reason: reason.trim() || undefined });
+  }
+
+  function onCancelWholeOrder(refund: boolean) {
+    const question = refund
+      ? `Cancel every item of the cart order that ${orderLabel} belongs to, and refund each through Stripe? Items already shipped are left alone. This can't be undone.`
+      : `Cancel every item of the cart order that ${orderLabel} belongs to, without a refund? This can't be undone.`;
+    if (!window.confirm(question)) return;
+    void post({ action: "cancel_order", refund, reason: reason.trim() || undefined });
   }
 
   return (
@@ -239,8 +252,18 @@ export function AdminDropshipOrderActions({
             Cancel
           </button>
           <button type="button" className={quietButtonClass} disabled={busy} onClick={() => onCancel(true)}>
-            Cancel and refund
+            {inCartOrder ? "Cancel and refund this item" : "Cancel and refund"}
           </button>
+          {inCartOrder ? (
+            <>
+              <button type="button" className={quietButtonClass} disabled={busy} onClick={() => onCancelWholeOrder(false)}>
+                Cancel whole order
+              </button>
+              <button type="button" className={quietButtonClass} disabled={busy} onClick={() => onCancelWholeOrder(true)}>
+                Cancel and refund whole order
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
 

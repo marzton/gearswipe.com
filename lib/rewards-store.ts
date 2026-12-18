@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { getDb } from "../db";
 import type { MailWorkspace } from "./mail-routing";
@@ -68,5 +68,31 @@ export async function listRecentRewardSignups(workspace: MailWorkspace) {
   } catch (error) {
     if (!isMissingDb(error)) throw error;
     return [];
+  }
+}
+
+/**
+ * The signed-in person's GearSwipe rewards: how many signups and their total
+ * points, summed in the database so the account page never loads every row.
+ */
+export async function getRewardTotalsForEmail(email: string, workspace: MailWorkspace = "Gearswipe") {
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select({
+        entries: sql<number>`count(*)`,
+        points: sql<number>`coalesce(sum(${schema.rewardSignups.points}), 0)`,
+      })
+      .from(schema.rewardSignups)
+      .where(
+        and(
+          eq(schema.rewardSignups.email, email.trim().toLowerCase()),
+          eq(schema.rewardSignups.workspace, workspace),
+        ),
+      );
+    return { entries: Number(row?.entries ?? 0), points: Number(row?.points ?? 0) };
+  } catch (error) {
+    if (!isMissingDb(error)) throw error;
+    return { entries: 0, points: 0 };
   }
 }
