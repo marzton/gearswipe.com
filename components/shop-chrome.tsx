@@ -48,7 +48,7 @@ function CartLink() {
     <Link
       href="/cart"
       className="flex items-center justify-center gap-1.5 text-foreground hover:text-foreground/80 transition-colors"
-      aria-label="Cart"
+      aria-label={count > 0 ? `Cart, ${count} items` : "Cart"}
     >
       <span className="relative">
         <HandbagIcon className="size-5" />
