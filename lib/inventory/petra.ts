@@ -127,7 +127,9 @@ export function parsePetraFeed(text: string, feedRef: string): PetraFeed {
     const { upc, flag: upcFlag } = normalizeUpc(get(fields, "UPC"));
     const normalizationFlags: CheckFlag[] = upcFlag ? [upcFlag] : [];
     const availableRaw = get(fields, "AVAILABLE").trim();
-    const available = /^-?\d+$/.test(availableRaw) ? Number.parseInt(availableRaw, 10) : 0;
+    const qtyReadable = /^-?\d+$/.test(availableRaw);
+    const available = qtyReadable ? Number.parseInt(availableRaw, 10) : 0;
+    if (!qtyReadable) normalizationFlags.push(CHECK_FLAGS.QTY_UNREADABLE);
     rows.push({
       sourceId: get(fields, "PETRA SKU").trim(),
       upc,

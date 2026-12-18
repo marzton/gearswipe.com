@@ -148,6 +148,91 @@ test("acceptance 2: identical re-import changes no content and reports zero cont
   }
 });
 
+test("an import keeps the feed's own time as the stock check and the real clock for retrieval", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, { ...importOptions(feed.rows, T1), checkedAt: T0 });
+    const [record] = await store.listRecordsByProvider(PETRA_PROVIDER);
+    assert.equal(record.availabilityCheckedAt, T0);
+    assert.equal(record.retrievedAt, T1);
+  } finally {
+    close();
+  }
+});
+
+test("re-importing an older file never moves a newer stock check backwards", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, { ...importOptions(feed.rows, T1), checkedAt: T1 });
+    await assert.rejects(
+      importFeed(store, { ...importOptions(feed.rows, T1 + 1000), checkedAt: T0 }),
+      /newer petra file .* was already applied/,
+    );
+    const [record] = await store.listRecordsByProvider(PETRA_PROVIDER);
+    assert.equal(record.availabilityCheckedAt, T1);
+  } finally {
+    close();
+  }
+});
+
+test("an older file's changed values never land under a newer stock check", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, { ...importOptions(feed.rows, T1), checkedAt: T2 });
+    const [first] = feed.rows;
+    const older = feed.rows.map((r) => (r === first ? { ...r, qtyOnHand: (r.qtyOnHand ?? 0) + 7 } : r));
+    await assert.rejects(importFeed(store, { ...importOptions(older, T2 + 1000), checkedAt: T1 }), /already applied/);
+    const record = await store.getRecordBySourceKey(PETRA_PROVIDER, first.sourceId);
+    assert.equal(record.qtyOnHand, first.qtyOnHand);
+    assert.equal(record.availabilityCheckedAt, T2);
+  } finally {
+    close();
+  }
+});
+
+test("a newer stock refresh blocks an older full import, even when it only parked changes", async () => {
+  const { store, close } = freshStore();
+  try {
+    await importFeed(store, { ...importOptions(feed.rows, T0), checkedAt: T0 });
+    // A newer file's cost rise is parked for review; the stock check stays at T0.
+    const [first] = feed.rows;
+    const raised = feed.rows.map((r) => (r === first ? { ...r, dealerCostCents: r.dealerCostCents + 5000 } : r));
+    await importFeed(store, { ...importOptions(raised, T2), checkedAt: T2 });
+    // An older file matching the stored values can't renew the stock check.
+    await assert.rejects(importFeed(store, { ...importOptions(feed.rows, T2 + 1000), checkedAt: T1 }), /already applied/);
+    const record = await store.getRecordBySourceKey(PETRA_PROVIDER, first.sourceId);
+    assert.notEqual(record.availabilityCheckedAt, T1);
+  } finally {
+    close();
+  }
+});
+
+test("an older file can neither clear nor set a newer file's missing marker", async () => {
+  const { store, close } = freshStore();
+  try {
+    const dropped = feed.rows[0];
+    const rest = feed.rows.slice(1);
+    await importFeed(store, { ...importOptions(feed.rows, T0), checkedAt: T0 });
+    // The newest file no longer lists the first row.
+    await importFeed(store, { ...importOptions(rest, T2), checkedAt: T2 });
+    const records = await store.listRecordsByProvider(PETRA_PROVIDER);
+    const gone = records.find((r) => r.sourceId === dropped.sourceId);
+    assert.equal(gone.sourceMissingSince, T2);
+    // An older file that still lists it doesn't bring it back or re-date its check.
+    const checkedBefore = (await store.getRecord(gone.gsId)).availabilityCheckedAt;
+    await assert.rejects(importFeed(store, { ...importOptions(feed.rows, T2 + 1000), checkedAt: T1 }), /already applied/);
+    assert.equal((await store.getRecord(gone.gsId)).sourceMissingSince, T2);
+    assert.equal((await store.getRecord(gone.gsId)).availabilityCheckedAt, checkedBefore);
+    // An older file that leaves out a row the newest file saw doesn't mark it missing.
+    const kept = records.find((r) => r.gsId !== gone.gsId);
+    const withoutKept = feed.rows.filter((row) => row.sourceId !== kept.sourceId);
+    await assert.rejects(importFeed(store, { ...importOptions(withoutKept, T2 + 2000), checkedAt: T1 }), /already applied/);
+    assert.equal((await store.getRecord(kept.gsId)).sourceMissingSince, null);
+  } finally {
+    close();
+  }
+});
+
 test("acceptance 3: changed-row re-import files proposals only — approved values and rejected state are untouchable", async () => {
   const { store, close } = freshStore();
   try {
