@@ -277,6 +277,8 @@ export function buildDropshipSessionParams(input: {
   sessionExpiresAt: number;
   /** Add sales tax with Stripe Tax, based on the shipping address. */
   automaticTax?: boolean;
+  /** Where Stripe's Back link returns: the cart, or the item's own page (default). */
+  returnTo?: "cart" | "product";
 }): Stripe.Checkout.SessionCreateParams {
   const automaticTax = input.automaticTax === true;
   const { product, orderId, origin } = input;
@@ -330,7 +332,8 @@ export function buildDropshipSessionParams(input: {
       },
     },
     success_url: `${origin}/shop/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${origin}/shop/${encodeURIComponent(product.gs_id)}`,
+    cancel_url:
+      input.returnTo === "cart" ? `${origin}/cart` : `${origin}/shop/${encodeURIComponent(product.gs_id)}`,
   };
 }
 
@@ -444,6 +447,41 @@ async function releaseOwnHolds(
   }
 }
 
+export type DropshipBuyable = {
+  gsId: string;
+  name: string;
+  priceCents: number;
+};
+
+/**
+ * The same gates checkout applies (listing, fresh supplier stock check,
+ * units left in this Stripe mode), without reserving anything. Used by
+ * Buy now, which only adds the item to the cart: checkout still re-runs
+ * every gate and reserves the unit then. Throws DropshipCheckoutError.
+ */
+export async function checkDropshipBuyable(
+  db: D1Like,
+  gsId: string,
+  input: { now?: number; livemode?: boolean } = {},
+): Promise<DropshipBuyable> {
+  const now = input.now ?? Date.now();
+  const product = await findDropshipProduct(db, gsId);
+  if (!product) {
+    throw new DropshipCheckoutError("unknown_product", "This item isn't available to buy right now.");
+  }
+  if (now - product.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+    throw new DropshipCheckoutError(
+      "stock_check_stale",
+      "We're confirming stock for this item. Please check back soon.",
+    );
+  }
+  const left = await countDropshipUnitsLeft(db, product, { now, livemode: input.livemode === true });
+  if (left < 1) {
+    throw new DropshipCheckoutError("sold_out", `${productName(product)} is sold out.`);
+  }
+  return { gsId: product.gs_id, name: productName(product), priceCents: product.approved_selling_price_cents };
+}
+
 export type DropshipCheckoutResult = {
   order: DropshipOrderRow;
   sessionId: string;
@@ -464,6 +502,8 @@ export async function createDropshipCheckoutSession(input: {
   holdOwner?: string | null;
   /** Add sales tax with Stripe Tax (see isStripeTaxEnabled). */
   automaticTax?: boolean;
+  /** Where Stripe's Back link returns (see buildDropshipSessionParams). */
+  returnTo?: "cart" | "product";
 }): Promise<DropshipCheckoutResult> {
   const now = input.now ?? Date.now();
   const product = await findDropshipProduct(input.db, input.gsId);
@@ -522,6 +562,7 @@ export async function createDropshipCheckoutSession(input: {
         origin: input.origin,
         sessionExpiresAt: Math.ceil(now / 1000) + DROPSHIP_SESSION_TTL_MINUTES * 60 + 60,
         automaticTax: input.automaticTax === true,
+        returnTo: input.returnTo,
       }),
     );
   } catch (error) {

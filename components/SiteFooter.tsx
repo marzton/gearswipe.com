@@ -5,7 +5,6 @@ const FOOTER_LINKS = [
   { label: "Shop", href: "/shop" },
   { label: "Field Tests", href: "/#field-tests" },
   { label: "Compare", href: "/compare" },
-  { label: "Build a PC", href: "/build/custom-pc" },
   { label: "Journal", href: "/blog" },
   { label: "Rewards", href: "/rewards" },
   { label: "FAQ", href: "/faq" },

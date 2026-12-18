@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { formatMoney } from "../../../../lib/cart";
+import { formatMoney, removeFromCart } from "../../../../lib/cart";
 import { Price } from "../../../../components/product/price";
 import { ShopFooter, ShopNav } from "../../../../components/shop-chrome";
 import { buttonClasses } from "../../../../components/ui/button";
@@ -51,6 +51,7 @@ export default function CheckoutSuccessPage() {
           const data = (await response.json()) as {
             order: {
               kind?: "license" | "dropship";
+              productId?: string;
               number?: string;
               testMode?: boolean;
               tracking?: { carrier: string; number: string; url: string | null } | null;
@@ -62,6 +63,15 @@ export default function CheckoutSuccessPage() {
           };
           if (cancelled) return;
           const kind = data.order.kind === "dropship" ? "dropship" : "license";
+          // A paid gear item leaves the cart, so the cart only holds what
+          // is still to pay for.
+          if (
+            kind === "dropship" &&
+            data.order.productId &&
+            ["paid", "ordered_with_supplier", "shipped"].includes(data.order.status)
+          ) {
+            removeFromCart(data.order.productId);
+          }
           const settled =
             kind === "dropship"
               ? data.order.status !== "pending"

@@ -77,8 +77,9 @@ test("a product sold on another site gets no offer", () => {
 });
 
 test("quote-only products get no offer", () => {
-  const quote = storeProducts.find((product) => product.actionType === "quote");
-  assert.ok(quote, "the static catalog has a quote product");
+  // The catalog has no quote product since the custom PC build was removed
+  // (Rob, Dec 18, 2026); the rule still holds for any that is added.
+  const quote = { ...storeProducts[0], id: "quote-only", actionType: "quote", priceCents: null };
   assert.equal("offers" in productJsonLd(quote, "InStock"), false);
 });
 

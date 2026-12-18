@@ -51,7 +51,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = (await request.json().catch(() => null)) as { productId?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { productId?: unknown; returnTo?: unknown } | null;
   const gsId = typeof body?.productId === "string" ? body.productId : "";
   if (!gsId) {
     return Response.json(
@@ -79,6 +79,7 @@ export async function POST(request: Request) {
       holdKey,
       holdOwner,
       automaticTax: isStripeTaxEnabled(),
+      returnTo: body?.returnTo === "cart" ? "cart" : "product",
     });
     const response = Response.json({ ok: true, url: result.url, orderId: result.order.id });
     if (!existingCookie) {

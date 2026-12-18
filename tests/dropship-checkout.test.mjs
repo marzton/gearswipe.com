@@ -24,6 +24,7 @@ import {
   isDropshipSession,
   recordPaidDropshipSession,
   shouldSendPaidOrderEmails,
+  checkDropshipBuyable,
 } from "../lib/dropship-checkout.ts";
 import { listedRowToStoreProduct, loadListedInventoryProducts } from "../lib/shop-catalog.ts";
 
@@ -602,4 +603,37 @@ test("a taxed payment records the tax and total and raises no price warning", as
   assert.equal(stored.amount_cents, 25000);
   // Without a subtotal, tax is taken off the total before comparing.
   assert.equal(paymentMismatch({ amount_cents: 25000, currency: "usd" }, { amount_total: 27156, total_details: { amount_tax: 2156 } }), null);
+});
+
+test("Buy now's cart check uses checkout's gates and reserves nothing", async () => {
+  const { sqlite, db } = createDb();
+  const ok = insertRecord(sqlite, { qty_on_hand: 1 });
+  const stale = insertRecord(sqlite, { availability_checked_at: NOW - (DROPSHIP_STOCK_MAX_AGE_DAYS + 1) * DAY });
+  const hidden = insertRecord(sqlite, { state: "approved" });
+
+  assert.deepEqual(await checkDropshipBuyable(db, ok.gs_id, { now: NOW }), {
+    gsId: ok.gs_id,
+    name: ok.gs_title,
+    priceCents: 25000,
+  });
+  const held = sqlite.prepare("SELECT COUNT(*) AS n FROM gearswipe_dropship_orders").get();
+  assert.equal(Number(held.n), 0);
+
+  await assert.rejects(checkDropshipBuyable(db, stale.gs_id, { now: NOW }), (e) => e.code === "stock_check_stale");
+  await assert.rejects(checkDropshipBuyable(db, hidden.gs_id, { now: NOW }), (e) => e.code === "unknown_product");
+
+  // The one unit is held by an open checkout: the cart check says sold out.
+  await createDropshipCheckoutSession({ db, stripe: fakeStripe(), gsId: ok.gs_id, origin: "https://g.example", now: NOW });
+  await assert.rejects(checkDropshipBuyable(db, ok.gs_id, { now: NOW }), (e) => e.code === "sold_out");
+});
+
+test("a checkout started from the cart sends Stripe's Back link to the cart", async () => {
+  const { sqlite, db } = createDb();
+  const row = insertRecord(sqlite);
+  const stripe = fakeStripe();
+  await createDropshipCheckoutSession({ db, stripe, gsId: row.gs_id, origin: "https://g.example", now: NOW, returnTo: "cart" });
+  assert.equal(stripe.created[0].cancel_url, "https://g.example/cart");
+  const again = insertRecord(sqlite);
+  await createDropshipCheckoutSession({ db, stripe, gsId: again.gs_id, origin: "https://g.example", now: NOW });
+  assert.equal(stripe.created[1].cancel_url, `https://g.example/shop/${again.gs_id}`);
 });

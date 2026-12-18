@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   clearCart,
@@ -20,6 +21,7 @@ import { Label } from "../../components/ui/label";
 import { Page } from "../../components/ui/page";
 import { Sections } from "../../components/ui/sections";
 import { Textarea } from "../../components/ui/textarea";
+import { startDropshipCheckout } from "../../components/use-dropship-checkout";
 
 /**
  * Cart page restyled on the vercel/shop framework (MIT): shop chrome,
@@ -31,8 +33,13 @@ export default function CartPage() {
   // mount effect below syncs from localStorage (initializing from readCart
   // caused a hydration mismatch whenever the cart already had items).
   const [cartEntries, setCartEntries] = useState<CartEntry[]>([]);
-  const [message, setMessage] = useState("Review your items and request checkout.");
+  const [message, setMessage] = useState("Review your items.");
   const [loading, setLoading] = useState(false);
+  // Gear (listed supplier items) pays through Stripe Checkout, one item
+  // per checkout. `paying` stays set while the browser leaves for Stripe,
+  // so a second tap can't start a second checkout.
+  const [paying, setPaying] = useState<string | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
 
   useEffect(() => {
     const syncCart = () => setCartEntries(readCart());
@@ -48,6 +55,23 @@ export default function CartPage() {
   }, []);
 
   const summary = useMemo(() => summarizeCart(cartEntries), [cartEntries]);
+  const gearLines = summary.lines.filter((line) => line.actionType === "dropship");
+  const requestLines = summary.lines.filter((line) => line.actionType !== "dropship");
+  const requestSubtotalCents = requestLines.reduce((sum, line) => sum + (line.lineTotalCents ?? 0), 0);
+  const gearSubtotalCents = gearLines.reduce((sum, line) => sum + (line.lineTotalCents ?? 0), 0);
+
+  async function payForGear(productId: string) {
+    if (paying) return;
+    setPaying(productId);
+    setPayError(null);
+    const result = await startDropshipCheckout(productId, { returnTo: "cart" });
+    if ("url" in result) {
+      window.location.assign(result.url);
+      return;
+    }
+    setPayError(result.message);
+    setPaying(null);
+  }
 
   async function submitCheckout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,7 +80,7 @@ export default function CartPage() {
 
     const form = event.currentTarget;
     const formData = new FormData(form);
-    formData.set("cart", JSON.stringify(summary.lines));
+    formData.set("cart", JSON.stringify(requestLines));
     formData.set("workspace", "Gearswipe");
 
     const response = await fetch("/api/checkout", {
@@ -75,8 +99,9 @@ export default function CartPage() {
     }
 
     form.reset();
-    clearCart();
-    setCartEntries([]);
+    // Only the request items were sent; gear items stay to be paid for.
+    for (const line of requestLines) removeFromCart(line.productId);
+    setCartEntries(readCart());
     setMessage(payload.message ?? "Checkout request sent.");
     setLoading(false);
   }
@@ -89,10 +114,10 @@ export default function CartPage() {
           <Container>
             <Sections>
               <div className="grid gap-4">
-                <h1 className="text-4xl sm:text-5xl">Review your Gearswipe order.</h1>
+                <h1 className="text-4xl sm:text-5xl">Your cart.</h1>
                 <p className="max-w-2xl text-base text-muted-foreground">
-                  Fixed-price products can move through a clean request checkout. Quote items
-                  stay visible so custom builds can be handled separately.
+                  Gear pays through secure Stripe checkout. Other items go to the store team as a
+                  checkout request.
                 </p>
               </div>
 
@@ -113,7 +138,15 @@ export default function CartPage() {
                           <div className="grid flex-1 gap-2">
                             <div className="flex items-start justify-between gap-4">
                               <div>
-                                <p className="text-sm font-medium">{line.name}</p>
+                                <p className="text-sm font-medium">
+                                  {line.actionType === "dropship" ? (
+                                    <Link href={`/shop/${encodeURIComponent(line.productId)}`} className="hover:underline">
+                                      {line.name}
+                                    </Link>
+                                  ) : (
+                                    line.name
+                                  )}
+                                </p>
                                 <p className="mt-0.5 text-sm text-muted-foreground">{line.category}</p>
                               </div>
                               <Price
@@ -122,6 +155,10 @@ export default function CartPage() {
                               />
                             </div>
                             <div className="flex flex-wrap items-center gap-2.5">
+                              {line.actionType === "dropship" ? (
+                                <span className="text-sm text-muted-foreground">Qty 1</span>
+                              ) : (
+                              <>
                               <button
                                 type="button"
                                 aria-label={`Decrease quantity of ${line.name}`}
@@ -147,6 +184,8 @@ export default function CartPage() {
                               >
                                 +
                               </button>
+                              </>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -180,9 +219,61 @@ export default function CartPage() {
                   </div>
                 </div>
 
+                <div className="grid gap-5 lg:sticky lg:top-20 lg:col-span-4">
+                {gearLines.length > 0 ? (
+                  <section className="grid gap-5 rounded-lg border border-border bg-background p-5 sm:p-6">
+                    <div className="grid gap-2">
+                      <h2 className="text-2xl sm:text-3xl">Pay for your gear</h2>
+                      <p className="text-sm text-muted-foreground">
+                        Secure Stripe checkout. Price, tax and stock are confirmed there before you pay.
+                        {gearLines.length > 1 ? " Each item is paid for in its own checkout for now." : ""}
+                      </p>
+                    </div>
+                    {gearLines.length > 1 ? (
+                      <ul className="grid gap-3">
+                        {gearLines.map((line) => (
+                          <li key={line.productId} className="flex items-center justify-between gap-3">
+                            <span className="min-w-0 truncate text-sm">{line.name}</span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="touch-manipulation shrink-0"
+                              disabled={paying !== null}
+                              onClick={() => payForGear(line.productId)}
+                            >
+                              {paying === line.productId ? "Opening…" : `Pay ${line.priceLabel}`}
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <>
+                        <div className="flex items-baseline justify-between gap-4">
+                          <span className="text-sm text-muted-foreground">Price</span>
+                          <Price label={formatMoney(gearSubtotalCents)} />
+                        </div>
+                        <Button
+                          type="button"
+                          size="lg"
+                          className="touch-manipulation"
+                          disabled={paying !== null}
+                          onClick={() => payForGear(gearLines[0].productId)}
+                        >
+                          {paying ? "Opening checkout…" : "Checkout"}
+                        </Button>
+                      </>
+                    )}
+                    {payError ? (
+                      <p className="text-sm text-destructive" role="alert">
+                        {payError}
+                      </p>
+                    ) : null}
+                  </section>
+                ) : null}
+                {requestLines.length > 0 || gearLines.length === 0 ? (
                 <form
                   onSubmit={submitCheckout}
-                  className="grid gap-5 rounded-lg bg-accent p-5 sm:p-6 lg:sticky lg:top-20 lg:col-span-4"
+                  className="grid gap-5 rounded-lg bg-accent p-5 sm:p-6"
                 >
                   <div className="grid gap-2">
                     <h2 className="text-2xl sm:text-3xl">Send your cart to Gearswipe</h2>
@@ -193,7 +284,7 @@ export default function CartPage() {
 
                   <div className="flex items-baseline justify-between gap-4">
                     <span className="text-sm text-muted-foreground">Subtotal</span>
-                    <Price label={formatMoney(summary.subtotalCents)} />
+                    <Price label={formatMoney(requestSubtotalCents)} />
                   </div>
 
                   <div className="grid gap-5">
@@ -225,7 +316,7 @@ export default function CartPage() {
                   </div>
 
                   <div className="flex flex-wrap gap-2.5">
-                    <Button type="submit" size="lg" disabled={loading || summary.lines.length === 0}>
+                    <Button type="submit" size="lg" disabled={loading || requestLines.length === 0}>
                       {loading ? "Sending..." : "Request checkout"}
                     </Button>
                     <Button
@@ -241,6 +332,8 @@ export default function CartPage() {
                     </Button>
                   </div>
                 </form>
+                ) : null}
+                </div>
               </div>
             </Sections>
           </Container>
