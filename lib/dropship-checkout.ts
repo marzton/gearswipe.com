@@ -148,6 +148,36 @@ export async function findDropshipProduct(
 }
 
 /**
+ * Orders that hold a unit of one record in one Stripe mode: sold, sent to
+ * the supplier, shipped, or pending inside the reservation window. Binds
+ * gs_id, livemode (0/1) and the pending cutoff, in that order. Shared by
+ * reserveDropshipOrder and countDropshipUnitsLeft so stock shown elsewhere
+ * can never disagree with what checkout will sell.
+ */
+const DROPSHIP_UNITS_HELD_WHERE = `gs_id = ?
+                  AND COALESCE(livemode, 0) = ?
+                  AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
+                       OR (status = 'pending' AND created_at > ?))`;
+
+/**
+ * Units of a record a new checkout could still reserve: the supplier's
+ * stock on hand minus the units held by orders in the same Stripe mode
+ * (DROPSHIP_UNITS_HELD_WHERE). Never negative.
+ */
+export async function countDropshipUnitsLeft(
+  db: D1Like,
+  product: Pick<DropshipProductRow, "gs_id" | "qty_on_hand">,
+  input: { now: number; livemode?: boolean },
+): Promise<number> {
+  const pendingCutoff = input.now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS held FROM gearswipe_dropship_orders WHERE ${DROPSHIP_UNITS_HELD_WHERE}`)
+    .bind(product.gs_id, input.livemode === true ? 1 : 0, pendingCutoff)
+    .first<{ held: number }>();
+  return Math.max(0, product.qty_on_hand - Number(row?.held ?? 0));
+}
+
+/**
  * Insert a pending order only while sold or held units for this record
  * stay below the supplier's stock on hand. Shipped orders still count:
  * qty_on_hand is a feed snapshot and isn't decremented when a unit ships. One statement, so two buyers can't
@@ -176,10 +206,7 @@ export async function reserveDropshipOrder(
           amount_cents, currency, status, livemode, hold_key, hold_owner, created_at, updated_at)
        SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?, ?, ?, ?
         WHERE (SELECT COUNT(*) FROM gearswipe_dropship_orders
-                WHERE gs_id = ?
-                  AND COALESCE(livemode, 0) = ?
-                  AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
-                       OR (status = 'pending' AND created_at > ?))) < ?
+                WHERE ${DROPSHIP_UNITS_HELD_WHERE}) < ?
           AND (? IS NULL
                OR (SELECT COUNT(*) FROM gearswipe_dropship_orders
                     WHERE hold_key = ? AND status = 'pending' AND created_at > ?) < ?)`,

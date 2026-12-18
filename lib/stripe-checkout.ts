@@ -121,6 +121,21 @@ export function assertTestModeSecretKey(
   );
 }
 
+/**
+ * Whether createStripeClient would accept this configuration: a secret key
+ * is set, and it is a test key, or a live key while STRIPE_LIVE_MODE is on.
+ * Lets read-only callers (such as product markup) tell, without creating a
+ * client, that checkout would be refused before a session is made.
+ */
+export function isStripeCheckoutConfigured(
+  env: StripeEnv = getStripeEnv(),
+  liveModeEnabled: boolean = isStripeLiveModeEnabled(),
+): boolean {
+  const secretKey = env.STRIPE_SECRET_KEY?.trim();
+  if (!secretKey) return false;
+  return TEST_KEY_PATTERN.test(secretKey) || (liveModeEnabled && LIVE_KEY_PATTERN.test(secretKey));
+}
+
 /** The minimal Stripe surface this module uses; the real SDK satisfies it. */
 export type StripeClientLike = {
   checkout: {

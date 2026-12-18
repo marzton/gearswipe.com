@@ -13,7 +13,13 @@
  *    LOG OUT. An Auth.js session never grants admin; an allowlisted email
  *    signed in as a customer still sees ADMIN, and the dashboard itself makes
  *    them pass Cloudflare Access first.
+ *
+ * Every session also carries a role. "admin" needs both a verified Access
+ * token and an allowlisted email; everyone else is a "customer", who can use
+ * only their own account page (/account) and never /admin or /api/admin.
  */
+
+export type SiteRole = "admin" | "customer";
 
 export const ACCESS_COOKIE = "CF_Authorization";
 
@@ -118,6 +124,8 @@ export type SiteSession =
       authenticated: true;
       user: { name: string; email: string };
       isAdmin: boolean;
+      /** "admin" only for an Access-verified allowlisted operator; everyone else is a customer. */
+      role: SiteRole;
       /** "access" when a Cloudflare Access token proved the identity. */
       source: "access" | "customer";
       links: { admin: string | null; account: string; logout: string };
@@ -143,12 +151,14 @@ export function buildSiteSession(input: SiteSessionInput): SiteSession {
 
   const name = accessEmail ? input.accessName ?? null : input.customer?.name ?? null;
   const isAdmin = input.adminEmails.has(email);
+  const role: SiteRole = accessEmail && isAdmin ? "admin" : "customer";
   const logout = `/logout?return=${encodeURIComponent(logoutReturnPath(input.logoutReturn ?? "/"))}`;
 
   return {
     authenticated: true,
     user: { name: accountLabel(name, email), email },
     isAdmin,
+    role,
     source: accessEmail ? "access" : "customer",
     links: { admin: isAdmin ? ADMIN_HOME : null, account: ACCOUNT_HOME, logout },
     providers,

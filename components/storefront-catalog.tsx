@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { addToCart, getCartCount, readCart } from "../lib/cart";
+import { cn } from "../lib/cn";
 import {
   isStripeCheckoutProductId,
   storeCategoryOrder,
   storeProducts,
   type StoreProduct,
 } from "../lib/store-catalog";
+import { StoreProductCard } from "./product-card";
+import { buttonClasses } from "./ui/button";
 
 type StorefrontCatalogProps = {
   eyebrow: string;
@@ -54,7 +57,6 @@ function ProductDescription({ text }: { text: string }) {
 }
 
 export function StorefrontCatalog({
-  eyebrow,
   title,
   description,
   showCartSummary = true,
@@ -312,17 +314,32 @@ export function StorefrontCatalog({
         <h2 className="mt-2 text-2xl font-semibold tracking-[-0.05em] text-[#111111]">{title}</h2>
         <p className="mt-3 max-w-2xl text-sm leading-7 text-[#5f5f59]">{description}</p>
 
-        <div className="mt-5 flex flex-wrap gap-2">
+  return (
+    <section className="grid gap-10">
+      <div className="grid gap-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl sm:text-3xl">{title}</h2>
+          <Link
+            href="/cart"
+            className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+          >
+            Cart{cartCount > 0 ? ` (${cartCount})` : ""}
+          </Link>
+        </div>
+        <p className="max-w-2xl text-base text-muted-foreground">{description}</p>
+        <div className="flex flex-wrap gap-2">
           {categories.map((category) => (
             <button
               key={category}
               type="button"
               onClick={() => setActiveCategory(category)}
-              className={`border px-3 py-2 text-sm transition ${
+              aria-pressed={activeCategory === category}
+              className={cn(
+                "grid px-5 text-center text-sm rounded-lg transition-all border py-2",
                 activeCategory === category
-                  ? "border-[#111111] bg-[#111111] text-white"
-                  : "border-[#deded7] bg-white text-[#111111] hover:border-[#111111]"
-              }`}
+                  ? "font-medium border-foreground text-foreground"
+                  : "font-normal border-border text-muted-foreground hover:border-foreground hover:text-foreground",
+              )}
             >
               {category}
             </button>
@@ -370,7 +387,7 @@ export function StorefrontCatalog({
       </div>
 
       {buyError ? (
-        <p className="border border-[#deded7] bg-white px-4 py-3 text-sm text-[#111111] lg:col-span-2" role="alert">
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">
           {buyError}
         </p>
       ) : null}
@@ -391,6 +408,9 @@ export function StorefrontCatalog({
               Open cart and checkout
             </Link>
           </div>
+          <Link href="/cart" className={buttonClasses({ size: "lg", className: "shrink-0" })}>
+            Open cart and checkout
+          </Link>
         </div>
       ) : null}
     </section>
