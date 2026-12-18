@@ -9,7 +9,7 @@ import { useState } from "react";
 const NAV_LINKS = [
   { label: "Shop", href: "/shop" },
   { label: "Field Tests", href: "/#field-tests" },
-  { label: "Compare", href: "/#compare" },
+  { label: "Compare", href: "/compare" },
   { label: "Rewards", href: "/rewards" },
 ];
 
