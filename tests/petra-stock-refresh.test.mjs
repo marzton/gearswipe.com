@@ -169,6 +169,14 @@ test("holds an item whose stored stock check is as new as the file", () => {
   assert.match(held[0].reason, /already stored/);
 });
 
+test("holds an item that an import as new as the file found missing", () => {
+  const missing = listedFor("PIOTSA2000LB", { source_missing_since: NOW });
+  const earlier = listedFor("HBSF20G5SIOT", { source_missing_since: NOW - 1000 });
+  const { updates, held } = planStockRefresh(FEED.rows, [missing, earlier], NOW);
+  assert.deepEqual(updates.map((u) => u.record.source_id), ["HBSF20G5SIOT"]);
+  assert.match(held[0].reason, /missing from Petra/);
+});
+
 test("holds an item with a pending change from an import as new as the file", () => {
   const newer = listedFor("PIOTSA2000LB", { newest_pending_proposal_at: NOW + 1000 });
   const older = listedFor("HBSF20G5SIOT", { newest_pending_proposal_at: NOW - 1000 });

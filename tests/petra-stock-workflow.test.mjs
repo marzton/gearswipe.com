@@ -105,6 +105,12 @@ test("apply runs one guarded UPDATE per refreshed item in a single batch", async
   assert.deepEqual(result.skipped, ["HBSF20G5SIOT"]);
 });
 
+test("apply with nothing to update returns without an empty batch", async () => {
+  const db = fakeDb([]);
+  assert.deepEqual(await applyStockRefresh(db, [], FILE_TIME, FILE_TIME), { applied: [], skipped: [] });
+  assert.equal(db.batches.length, 0);
+});
+
 test("freshness reports ok, soon and expired against the 7-day limit", () => {
   const checked = Date.UTC(2026, 11, 10, 15, 20, 0);
   const rows = [

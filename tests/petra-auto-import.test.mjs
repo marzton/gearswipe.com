@@ -67,16 +67,15 @@ function fakeDb(listed) {
   };
 }
 
-function headers(map) {
-  const lower = Object.fromEntries(Object.entries(map).map(([k, v]) => [k.toLowerCase(), v]));
-  return { get: (name) => lower[name.toLowerCase()] ?? null };
-}
+const CF_PASS =
+  "Authentication-Results: mx.cloudflare.net; spf=pass smtp.mailfrom=data@petra.com; dkim=pass header.d=petra.com";
 
-function rawMail({ from, attachment = FIXTURE, filename = "prodlist.csv" }) {
+function rawMail({ from, auth = [CF_PASS], attachment = FIXTURE, filename = "prodlist.csv" }) {
   const boundary = "BOUNDARY42";
   const b64 = Buffer.from(attachment).toString("base64").replace(/.{76}/g, "$&\r\n");
   return Buffer.from(
     [
+      ...auth,
       `From: ${from}`,
       "To: petra-feed@gearswipe.com",
       "Subject: Product list",
@@ -99,7 +98,7 @@ function rawMail({ from, attachment = FIXTURE, filename = "prodlist.csv" }) {
   );
 }
 
-const PASS = headers({ "Authentication-Results": "mx.cloudflare.net; spf=pass smtp.mailfrom=petra.com; dkim=pass" });
+const h = (value, key = "Authentication-Results") => [{ key, value }];
 
 test("sender list takes addresses and @domains, and allows no one when empty", () => {
   assert.equal(isAllowedPetraSender("Petra Data <data@petra.com>", "@petra.com"), true);
@@ -109,10 +108,34 @@ test("sender list takes addresses and @domains, and allows no one when empty", (
   assert.equal(isAllowedPetraSender("data@petra.com", ""), false);
 });
 
-test("a message needs an SPF or DKIM pass", () => {
-  assert.equal(senderAuthenticated(PASS), true);
-  assert.equal(senderAuthenticated(headers({ "Authentication-Results": "mx; spf=fail; dkim=none" })), false);
-  assert.equal(senderAuthenticated(headers({})), false);
+test("a message needs Cloudflare's pass for the sender's own domain", () => {
+  const from = "data@petra.com";
+  assert.equal(senderAuthenticated(h("mx.cloudflare.net; spf=pass smtp.mailfrom=data@petra.com"), from), true);
+  assert.equal(senderAuthenticated(h("mx.cloudflare.net; spf=fail smtp.mailfrom=petra.com; dkim=pass header.d=petra.com"), from), true);
+  assert.equal(senderAuthenticated(h("mx.cloudflare.net; dmarc=pass header.from=petra.com"), from), true);
+  assert.equal(
+    senderAuthenticated(h("i=1; mx.cloudflare.net; dkim=pass header.d=petra.com", "ARC-Authentication-Results"), from),
+    true,
+  );
+  // A pass for another domain doesn't authenticate petra.com.
+  assert.equal(
+    senderAuthenticated(h("mx.cloudflare.net; spf=fail smtp.mailfrom=petra.com; dkim=pass header.d=attacker.example"), from),
+    false,
+  );
+  assert.equal(senderAuthenticated(h("mx.cloudflare.net; dkim=pass header.d=petra.com.attacker.example"), from), false);
+  // Results from anyone but Cloudflare are ignored, and only the topmost counts.
+  assert.equal(senderAuthenticated(h("mx.attacker.example; spf=pass smtp.mailfrom=petra.com"), from), false);
+  assert.equal(
+    senderAuthenticated(
+      [
+        { key: "Authentication-Results", value: "mx.cloudflare.net; spf=fail smtp.mailfrom=petra.com" },
+        { key: "Authentication-Results", value: "mx.cloudflare.net; spf=pass smtp.mailfrom=petra.com" },
+      ],
+      from,
+    ),
+    false,
+  );
+  assert.equal(senderAuthenticated([], from), false);
 });
 
 test("finds the CSV attachment in a raw message", async () => {
@@ -125,7 +148,7 @@ test("an allowed, authenticated email applies the guarded stock refresh", async 
   const db = fakeDb([listedFor("PIOTSA2000LB"), listedFor("HBSF20G5SIOT")]);
   const result = await importPetraMail(
     db,
-    { from: "data@petra.com", to: "petra-feed@gearswipe.com", headers: PASS, raw: rawMail({ from: "data@petra.com" }) },
+    { from: "data@petra.com", to: "petra-feed@gearswipe.com", raw: rawMail({ from: "data@petra.com" }) },
     { now: NOW },
   );
   assert.equal(result.ok, true, result.reason);
@@ -140,13 +163,13 @@ test("email from an unlisted or unauthenticated sender changes nothing", async (
   const db = fakeDb([listedFor("PIOTSA2000LB")]);
   const stranger = await importPetraMail(
     db,
-    { from: "x@evil.io", to: "petra-feed@gearswipe.com", headers: PASS, raw: rawMail({ from: "x@evil.io" }) },
+    { from: "x@evil.io", to: "petra-feed@gearswipe.com", raw: rawMail({ from: "x@evil.io" }) },
     { now: NOW },
   );
   assert.equal(stranger.ok, false);
   const spoofed = await importPetraMail(
     db,
-    { from: "data@petra.com", to: "petra-feed@gearswipe.com", headers: headers({}), raw: rawMail({ from: "data@petra.com" }) },
+    { from: "data@petra.com", to: "petra-feed@gearswipe.com", raw: rawMail({ from: "data@petra.com", auth: [] }) },
     { now: NOW },
   );
   assert.equal(spoofed.ok, false);

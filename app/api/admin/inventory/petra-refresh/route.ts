@@ -2,6 +2,7 @@ import { getRuntimeEnv } from "@/db";
 import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
 import { parsePetraFeed } from "@/lib/inventory/petra";
 import {
+  FUTURE_STAMP_TOLERANCE_MS,
   applyStockRefresh,
   decodePetraBytes,
   generatedStampToEpochMs,
@@ -96,6 +97,17 @@ export async function POST(request: Request) {
   }
 
   const retrievedAt = Date.now();
+  // A future stamp would keep checkout selling this snapshot past its time
+  // and block correctly dated files from replacing it.
+  if (checkedAt > retrievedAt + FUTURE_STAMP_TOLERANCE_MS) {
+    return Response.json(
+      {
+        error:
+          "The file's 'Generated' date is in the future, so its stock can't be trusted.",
+      },
+      { status: 422 },
+    );
+  }
   const listed = await loadListedFromDb(db);
   const plan = planStockRefresh(feed.rows, listed, checkedAt, retrievedAt);
   const summary = {

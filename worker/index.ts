@@ -179,7 +179,7 @@ const worker = {
       const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
       const result = await importPetraMail(
         env.DB as unknown as Parameters<typeof importPetraMail>[0],
-        { from: message.from, to: message.to, headers: message.headers, raw },
+        { from: message.from, to: message.to, raw },
         { allowedSenders: env.PETRA_FEED_SENDERS },
       ).catch((error) => {
         console.error("petra email import failed:", error);

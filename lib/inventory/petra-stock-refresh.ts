@@ -24,6 +24,9 @@ import { DROPSHIP_STOCK_MAX_AGE_DAYS } from "../dropship-checkout.ts";
 import { PETRA_NORMALIZATION_VERSION } from "./petra.ts";
 import type { NormalizedSourceRow } from "./types.ts";
 
+/** A Generated stamp further ahead than this is refused as misdated. */
+export const FUTURE_STAMP_TOLERANCE_MS = 60 * 60 * 1000;
+
 /** The limit checkout enforces, shared so the two can't drift. */
 export const STOCK_CHECK_MAX_AGE_DAYS = DROPSHIP_STOCK_MAX_AGE_DAYS;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -262,6 +265,19 @@ export function planStockRefresh(
       });
       continue;
     }
+    // A later import found the item missing from Petra's list. The UPDATE's
+    // marker guard only matches this same snapshot, so holding here is what
+    // keeps an older file from clearing a newer "missing" finding.
+    if (
+      record.source_missing_since != null &&
+      Number(record.source_missing_since) >= now
+    ) {
+      held.push({
+        record,
+        reason: "an import as new as this file found it missing from Petra's list",
+      });
+      continue;
+    }
     // A later import parked a cost or stock change for review on this record
     // (importer.ts leaves the stock check alone when it does). Renewing the
     // stock check from this file would sell on superseded data.
@@ -355,6 +371,8 @@ export async function applyStockRefresh(
   now: number,
   retrievedAt: number,
 ): Promise<{ applied: string[]; skipped: string[] }> {
+  // D1 rejects an empty batch; a file that changes nothing is a normal result.
+  if (updates.length === 0) return { applied: [], skipped: [] };
   const statements = updates.map((u) =>
     db.prepare(REFRESH_UPDATE_SQL).bind(...refreshParams(u, now, retrievedAt)),
   );

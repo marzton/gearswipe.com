@@ -9,6 +9,7 @@ import {
   generatedStampToEpochMs,
   loadListedFromDb,
   planStockRefresh,
+  FUTURE_STAMP_TOLERANCE_MS,
   STOCK_CHECK_MAX_AGE_DAYS,
   stockFreshness,
   type RefreshDb,
@@ -35,8 +36,6 @@ export const DEFAULT_PETRA_FEED_SENDERS = "@petra.com";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A file stamped further ahead than this is refused as misdated. */
-const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
 
 type Db = RefreshDb & Parameters<typeof loadListedFromDb>[0];
 
@@ -84,7 +83,7 @@ export async function importPetraFile(
   if (!checkedAt) {
     return refused(opts.source, file, "The file has no readable 'Generated' date.", feed.generatedStamp);
   }
-  if (checkedAt > now + FUTURE_TOLERANCE_MS) {
+  if (checkedAt > now + FUTURE_STAMP_TOLERANCE_MS) {
     return refused(opts.source, file, "The file's 'Generated' date is in the future.", feed.generatedStamp);
   }
   if (now - checkedAt > STOCK_CHECK_MAX_AGE_DAYS * DAY_MS) {
@@ -140,28 +139,66 @@ export function isAllowedPetraSender(from: string, allowList: string): boolean {
     .some((entry) => (entry.startsWith("@") ? domain === entry : address === entry));
 }
 
+/** Results that Cloudflare Email Routing records; only these are trusted. */
+const TRUSTED_AUTHSERV = /(^|\.)cloudflare\.net$/i;
+
 /**
- * Whether the receiving mail server recorded an SPF or DKIM pass. Cloudflare
- * Email Routing adds these results; a message without them is refused, since
- * a From address alone is easy to fake.
+ * Whether Cloudflare's own authentication results show that the sender's
+ * domain itself was authenticated: SPF passing for that mail-from domain,
+ * DKIM passing with a signature from that domain (or its parent), or DMARC
+ * passing for it. A pass for some other domain does not count, and only the
+ * topmost results header from Cloudflare is read, since a sender can put
+ * look-alike headers lower in its own message.
+ *
+ * `headers` are the message's headers in order, top first.
  */
-export function senderAuthenticated(headers: { get(name: string): string | null }): boolean {
-  const results = [
-    headers.get("authentication-results"),
-    headers.get("arc-authentication-results"),
-    headers.get("received-spf"),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  return /\b(spf=pass|dkim=pass)\b/.test(results) || /^\s*pass\b/.test(headers.get("received-spf")?.toLowerCase() ?? "");
+export function senderAuthenticated(
+  headers: { key: string; value: string }[],
+  from: string,
+): boolean {
+  const address = bareAddress(from);
+  const domain = address.slice(address.lastIndexOf("@") + 1);
+  if (!domain) return false;
+  const trusted = headers.find((h) => {
+    const key = h.key.toLowerCase();
+    if (key !== "authentication-results" && key !== "arc-authentication-results") return false;
+    // ARC results start with "i=N;" before the authserv-id.
+    const parts = h.value.split(";").map((p) => p.trim());
+    const authserv = (/^i=\d+$/i.test(parts[0] ?? "") ? parts[1] : parts[0]) ?? "";
+    return TRUSTED_AUTHSERV.test(authserv.split(/\s+/)[0] ?? "");
+  });
+  if (!trusted) return false;
+  const sameDomain = (value: string | undefined) => {
+    if (!value) return false;
+    const d = bareAddress(value).replace(/^.*@/, "").toLowerCase();
+    return domain === d || domain.endsWith(`.${d}`);
+  };
+  for (const clause of trusted.value.split(";").map((p) => p.trim())) {
+    const result = clause.match(/^(spf|dkim|dmarc)\s*=\s*(\w+)/i);
+    if (!result || result[2].toLowerCase() !== "pass") continue;
+    const props = Object.fromEntries(
+      [...clause.matchAll(/([a-z]+\.[a-z-]+)\s*=\s*("[^"]*"|[^\s;]+)/gi)].map((m) => [
+        m[1].toLowerCase(),
+        m[2].replace(/^"|"$/g, ""),
+      ]),
+    );
+    const method = result[1].toLowerCase();
+    if (method === "spf" && sameDomain(props["smtp.mailfrom"])) return true;
+    if (method === "dkim" && sameDomain(props["header.d"] ?? props["header.i"])) return true;
+    if (method === "dmarc" && sameDomain(props["header.from"])) return true;
+  }
+  return false;
 }
 
-/** The first CSV attachment in a raw message, if any. */
-export async function findCsvAttachment(
+/** Parses a raw message: its headers in order and its first CSV attachment. */
+export async function parsePetraMail(
   raw: ArrayBuffer | Uint8Array | string,
-): Promise<{ name: string; bytes: Uint8Array } | null> {
+): Promise<{
+  headers: { key: string; value: string }[];
+  csv: { name: string; bytes: Uint8Array } | null;
+}> {
   const email = await PostalMime.parse(raw, { attachmentEncoding: "arraybuffer" });
+  const headers = (email.headers ?? []).map((h) => ({ key: h.key, value: h.value }));
   for (const attachment of email.attachments ?? []) {
     const name = attachment.filename ?? "";
     const type = (attachment.mimeType ?? "").toLowerCase();
@@ -171,15 +208,22 @@ export async function findCsvAttachment(
       typeof content === "string"
         ? new TextEncoder().encode(content)
         : new Uint8Array(content as ArrayBuffer);
-    return { name: name || "prodlist.csv", bytes };
+    return { headers, csv: { name: name || "prodlist.csv", bytes } };
   }
-  return null;
+  return { headers, csv: null };
+}
+
+/** The first CSV attachment in a raw message, if any. */
+export async function findCsvAttachment(
+  raw: ArrayBuffer | Uint8Array | string,
+): Promise<{ name: string; bytes: Uint8Array } | null> {
+  return (await parsePetraMail(raw)).csv;
 }
 
 export type IncomingPetraMail = {
+  /** Envelope sender, as Email Routing reports it. */
   from: string;
   to: string;
-  headers: { get(name: string): string | null };
   raw: ArrayBuffer | Uint8Array;
 };
 
@@ -194,12 +238,16 @@ export async function importPetraMail(
   if (!isAllowedPetraSender(message.from, allowList)) {
     return refused(source, "-", "The sender isn't on the Petra feed sender list (PETRA_FEED_SENDERS).");
   }
-  if (!senderAuthenticated(message.headers)) {
-    return refused(source, "-", "The message didn't pass SPF or DKIM, so its sender can't be trusted.");
+  const parsed = await parsePetraMail(message.raw);
+  if (!senderAuthenticated(parsed.headers, message.from)) {
+    return refused(
+      source,
+      "-",
+      "Cloudflare's checks didn't show the sender's own domain passing SPF, DKIM or DMARC, so the sender can't be trusted.",
+    );
   }
-  const attachment = await findCsvAttachment(message.raw);
-  if (!attachment) return refused(source, "-", "The message has no .csv attachment.");
-  return importPetraFile(db, attachment.bytes, attachment.name, { source, now: opts.now });
+  if (!parsed.csv) return refused(source, "-", "The message has no .csv attachment.");
+  return importPetraFile(db, parsed.csv.bytes, parsed.csv.name, { source, now: opts.now });
 }
 
 /** Feed-link path: fetches the configured URL and imports it. */
