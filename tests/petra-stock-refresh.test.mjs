@@ -60,7 +60,8 @@ test("refreshes stock only, with the new check time, for listed items in the fil
   assert.equal(held.length, 0);
   assert.equal(updates.length, 2);
   sql.forEach((statement, i) => {
-    const [setPart, wherePart] = statement.split(" WHERE ");
+    const cut = statement.indexOf(" WHERE ");
+    const [setPart, wherePart] = [statement.slice(0, cut), statement.slice(cut + 7)];
     assert.match(
       setPart,
       /^UPDATE inventory_records SET qty_on_hand = \d+, po_eta_date = (NULL|'[\d-]+'), /,
@@ -89,7 +90,10 @@ test("refreshes stock only, with the new check time, for listed items in the fil
         `AND approved_selling_price_cents = ${updates[i].record.approved_selling_price_cents} ` +
         `AND source_payload_hash = '${updates[i].record.source_payload_hash}' ` +
         `AND source_missing_since IS NULL ` +
-        `AND (availability_checked_at IS NULL OR availability_checked_at < ${NOW});`,
+        `AND (availability_checked_at IS NULL OR availability_checked_at < ${NOW}) ` +
+        `AND NOT EXISTS (SELECT 1 FROM inventory_import_runs r WHERE r.source_provider = 'petra' ` +
+        `AND r.status = 'completed' ` +
+        `AND COALESCE(json_extract(r.detail_json, '$.sourceCheckedAt'), r.started_at) > ${NOW});`,
     );
   });
   assert.equal(updates[0].qty, feedRow(SKUS[0]).qtyOnHand);
@@ -303,6 +307,35 @@ test("pending proposals are dated by their feed's own time, so the same file sti
   assert.equal(sameFile.updates.length, 1, JSON.stringify(sameFile.held));
   const olderFile = planStockRefresh(FEED.rows, listed, NOW - 60 * 1000);
   assert.equal(olderFile.updates.length, 0);
+  db.close();
+});
+
+test("refresh SQL made before a newer full import changes nothing when run after it", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { REFRESH_UPDATE_SQL, refreshParams } = await import("../lib/inventory/petra-stock-refresh.ts");
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE inventory_records (gs_id TEXT, source_provider TEXT, source_id TEXT, qty_on_hand INTEGER,
+    po_eta_date TEXT, dealer_cost_cents INTEGER, map_cents INTEGER, approved_selling_price_cents INTEGER,
+    availability_checked_at INTEGER, source_payload_hash TEXT, source_missing_since INTEGER, state TEXT,
+    retrieved_at INTEGER, source_evidence_ref TEXT, normalization_version TEXT);
+    CREATE TABLE inventory_import_runs (id TEXT, source_provider TEXT, status TEXT, started_at INTEGER, detail_json TEXT NOT NULL DEFAULT '{}');`);
+  const record = listedFor("PIOTSA2000LB", { availability_checked_at: NOW - 8 * 24 * 60 * 60 * 1000 });
+  db.prepare(
+    "INSERT INTO inventory_records (gs_id, source_provider, source_id, qty_on_hand, approved_selling_price_cents, availability_checked_at, source_payload_hash, state) VALUES (?,?,?,?,?,?,?, 'listed')",
+  ).run(record.gs_id, "petra", record.source_id, 1, record.approved_selling_price_cents, record.availability_checked_at, record.source_payload_hash);
+  const { updates } = planStockRefresh(FEED.rows, [record], NOW);
+  assert.equal(updates.length, 1);
+  // A newer Petra file is fully imported before the planned SQL runs.
+  db.prepare("INSERT INTO inventory_import_runs VALUES ('run_2', 'petra', 'completed', ?, ?)").run(
+    NOW + 2000,
+    JSON.stringify({ sourceCheckedAt: NOW + 1000 }),
+  );
+  const late = db.prepare(REFRESH_UPDATE_SQL).run(...refreshParams(updates[0], NOW, NOW + 3000));
+  assert.equal(late.changes, 0);
+  // Without that newer import, the same UPDATE applies.
+  db.exec("DELETE FROM inventory_import_runs");
+  const onTime = db.prepare(REFRESH_UPDATE_SQL).run(...refreshParams(updates[0], NOW, NOW + 3000));
+  assert.equal(onTime.changes, 1);
   db.close();
 });
 

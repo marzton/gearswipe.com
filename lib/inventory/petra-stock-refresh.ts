@@ -206,7 +206,12 @@ export const REFRESH_UPDATE_SQL =
   // A newer import that found the item missing changes this marker.
   "AND source_missing_since IS ? " +
   // Never let an older file replace a newer stock check.
-  "AND (availability_checked_at IS NULL OR availability_checked_at < ?)";
+  "AND (availability_checked_at IS NULL OR availability_checked_at < ?) " +
+  // Checked again when the UPDATE runs, not only when it was planned: SQL made
+  // before a newer full import and run after it must change nothing.
+  "AND NOT EXISTS (SELECT 1 FROM inventory_import_runs r WHERE r.source_provider = 'petra' " +
+  "AND r.status = 'completed' " +
+  "AND COALESCE(json_extract(r.detail_json, '$.sourceCheckedAt'), r.started_at) > ?)";
 
 export function refreshParams(
   u: RefreshUpdate,
@@ -228,6 +233,7 @@ export function refreshParams(
     u.record.source_missing_since == null
       ? null
       : Number(u.record.source_missing_since),
+    now,
     now,
   ];
 }

@@ -97,7 +97,7 @@ test("apply runs one guarded UPDATE per refreshed item in a single batch", async
   for (const statement of db.batches[0]) {
     assert.equal(statement.sql, REFRESH_UPDATE_SQL);
     // Guards: gs_id, source_id, approved price, stored hash, missing marker, older check.
-    assert.equal(statement.params.length, 13);
+    assert.equal(statement.params.length, 14);
     assert.equal(statement.params[2], FILE_TIME);
     assert.equal(statement.params[3], FILE_TIME + 1000);
     assert.equal(statement.params[12], FILE_TIME);
