@@ -74,6 +74,12 @@ export interface ImportFeedOptions {
   confidence: string;
   /** Injected clock (epoch ms) so imports are deterministic in tests. */
   now: number;
+  /**
+   * When the source data was true (e.g. a feed's own generation time). Used
+   * only for `availabilityCheckedAt`; retrieval and audit times stay `now`.
+   * Defaults to `now`.
+   */
+  checkedAt?: number;
 }
 
 function mechanicalFlagsForRow(
@@ -115,6 +121,7 @@ function pendingProposalKey(gsId: string, changes: FieldChange[]): string {
 
 export async function importFeed(store: InventoryStore, options: ImportFeedOptions): Promise<ImportRun> {
   const { sourceProvider, sourceRef, rows, now } = options;
+  const checkedAt = options.checkedAt ?? now;
   const runId = `run_${globalThis.crypto.randomUUID()}`;
   const run: ImportRun = {
     id: runId,
@@ -226,7 +233,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
           currency: row.currency,
           qtyOnHand: row.qtyOnHand,
           poEtaDate: row.poEtaDate,
-          availabilityCheckedAt: now,
+          availabilityCheckedAt: checkedAt,
           dropshipEligible: "unknown",
           eligibilityNote: null,
           eligibilityConfirmedAt: null,
@@ -263,7 +270,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
       if (existing.sourceMissingSince !== null) patch.sourceMissingSince = null;
 
       if (changes.length === 0) {
-        patch.availabilityCheckedAt = now;
+        patch.availabilityCheckedAt = checkedAt;
         await store.updateRecord(existing.gsId, patch);
         run.rowsUnchanged += 1;
         continue;
@@ -274,7 +281,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         for (const change of changes) {
           (patch as Record<string, unknown>)[change.field] = change.to;
         }
-        patch.availabilityCheckedAt = now;
+        patch.availabilityCheckedAt = checkedAt;
         await store.updateRecord(existing.gsId, patch);
       } else {
         // Operator-acted record: file the change as a pending proposal and

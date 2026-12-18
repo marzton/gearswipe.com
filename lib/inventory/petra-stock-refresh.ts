@@ -316,15 +316,22 @@ export function planStockRefresh(
       });
       continue;
     }
+    // A stock refresh changes stock only. When Petra's cost or MAP moved, the
+    // stored commercial values would no longer match the file, so the item is
+    // held for review (the importer files the change as a proposal).
+    if (cost !== record.dealer_cost_cents || row.mapCents !== record.map_cents) {
+      const changes: string[] = [];
+      if (cost !== record.dealer_cost_cents)
+        changes.push(`cost ${dollars(record.dealer_cost_cents)} -> ${dollars(cost)}`);
+      if (row.mapCents !== record.map_cents)
+        changes.push(`MAP ${dollars(record.map_cents)} -> ${dollars(row.mapCents)}`);
+      held.push({
+        record,
+        reason: `Petra changed ${changes.join(" and ")}; review the price before stock can refresh`,
+      });
+      continue;
+    }
     const notes: string[] = [];
-    if (cost !== record.dealer_cost_cents)
-      notes.push(
-        `cost ${dollars(record.dealer_cost_cents)} -> ${dollars(cost)}`,
-      );
-    if (row.mapCents !== record.map_cents)
-      notes.push(
-        `MAP ${dollars(record.map_cents)} -> ${dollars(row.mapCents)}`,
-      );
     if (row.qtyOnHand <= 0) notes.push("out of stock: drops off the shop");
     updates.push({
       record,

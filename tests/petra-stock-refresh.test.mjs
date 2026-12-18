@@ -106,6 +106,16 @@ test("holds an item whose new Petra cost reaches the approved price", () => {
   assert.match(held[0].reason, /cost/);
 });
 
+test("holds an item whose Petra cost or MAP changed, even when the price still fits", () => {
+  const record = listedFor("PIOTSA2000LB");
+  const rows = FEED.rows.map((r) =>
+    r.sourceId === "PIOTSA2000LB" ? { ...r, dealerCostCents: r.dealerCostCents - 50 } : r,
+  );
+  const { updates, held } = planStockRefresh(rows, [record], NOW);
+  assert.equal(updates.length, 0);
+  assert.match(held[0].reason, /Petra changed cost .*review the price/);
+});
+
 test("holds an item whose Petra cost is blank or zero in the new file", () => {
   const record = listedFor("PIOTSA2000LB");
   for (const cost of [null, 0, -100]) {
