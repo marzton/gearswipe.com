@@ -6,6 +6,8 @@ import { searchCatalog } from "../lib/catalog-search";
 import { sendAutoReply } from "../lib/email-service";
 import { storeMailSubmission } from "../lib/mail-store";
 import { LANDING_PAGE_HTML } from "./landing-page";
+import { runStockAlert } from "../lib/inventory/stock-alert";
+import { createResendMailSender } from "../lib/dropship-mailer";
 
 export { GearSwipeProductResearchWorkflow } from "./workflows/product-research";
 export { GearSwipeDiscoveryWorkflow } from "./workflows/discovery";
@@ -204,6 +206,19 @@ const worker = {
     }
 
     ctx.waitUntil(Promise.resolve());
+  },
+
+  // Daily cron (wrangler.toml [triggers]): warns the support inbox two days
+  // before the listed Petra items' stock check runs out, and daily after.
+  async scheduled(_controller: unknown, env: Env, ctx: ExecutionContext): Promise<void> {
+    (globalThis as typeof globalThis & { __GEARSWIPE_ENV__?: Env }).__GEARSWIPE_ENV__ = env;
+    ctx.waitUntil(
+      runStockAlert(env.DB as unknown as Parameters<typeof runStockAlert>[0], createResendMailSender(), {
+        siteOrigin: "https://gearswipe.com",
+      })
+        .then((result) => console.log(`stock alert: ${result.level}, sent=${result.sent}`))
+        .catch((error) => console.error("stock alert failed:", error)),
+    );
   },
 };
 

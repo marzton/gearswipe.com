@@ -33,6 +33,13 @@ migrations_dir = "migrations"
 binding = "ASSETS_R2"
 bucket_name = "gearswipe-revisit-media"
 
+# Daily 8 AM New York (13:00 UTC; 9 AM in daylight time): worker/index.ts
+# scheduled() warns the support inbox when the listed Petra items' stock check
+# is within two days of the 7-day checkout limit. One of the account's cron
+# slots; no new Worker.
+[triggers]
+crons = ["0 13 * * *"]
+
 # Canonical backend boundary for GearSwipe-originated API operations.
 [[services]]
 binding = "GS_API"

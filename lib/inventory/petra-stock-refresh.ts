@@ -1,0 +1,397 @@
+/**
+ * Stock-only refresh of LISTED Petra items from a new prodlist.csv.
+ *
+ * Why this exists: checkout refuses a listed item once its stock check is
+ * older than DROPSHIP_STOCK_MAX_AGE_DAYS (lib/dropship-checkout.ts). The
+ * importer (lib/inventory/importer.ts) never mutates a listed record, so a
+ * changed quantity is parked as a proposal and the stock check is not
+ * refreshed. This module plans, and can apply, the one availability-only
+ * update a listed dropship item needs, and nothing else:
+ *
+ *   qty_on_hand, po_eta_date, availability_checked_at
+ *   (plus the new feed's evidence ref, payload hash, retrieval time and
+ *   normalization version, so the new stock is traceable to this file)
+ *
+ * It never changes prices, titles, state or the approved selling price.
+ * If Petra's dealer cost or MAP moved so the approved price no longer
+ * clears both, that item is held (checkout keeps refusing it once stale)
+ * and reported for the operator to re-price.
+ *
+ * Used by scripts/petra-stock-refresh.mjs (prints SQL for review) and by
+ * the /admin/stock page (plans, then applies on the operator's click).
+ */
+import { PETRA_NORMALIZATION_VERSION } from "./petra.ts";
+import type { NormalizedSourceRow } from "./types.ts";
+
+/** Same limit checkout enforces (lib/dropship-checkout.ts). */
+export const STOCK_CHECK_MAX_AGE_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type ListedRecord = {
+  gs_id: string;
+  source_provider: string;
+  source_id: string;
+  qty_on_hand: number | null;
+  po_eta_date: string | null;
+  dealer_cost_cents: number | null;
+  map_cents: number | null;
+  approved_selling_price_cents: number;
+  availability_checked_at: number | null;
+  source_payload_hash: string;
+  source_missing_since: number | null;
+};
+
+/** The export the plan needs; every column feeds a guard. */
+export const LISTED_FOR_REFRESH_SQL =
+  "SELECT gs_id, source_provider, source_id, qty_on_hand, po_eta_date, " +
+  "dealer_cost_cents, map_cents, approved_selling_price_cents, " +
+  "availability_checked_at, source_payload_hash, source_missing_since " +
+  "FROM inventory_records WHERE state = 'listed'";
+
+export function loadListed(raw: unknown): ListedRecord[] {
+  const rows = (
+    Array.isArray(raw) &&
+    raw[0] &&
+    Array.isArray((raw[0] as { results?: unknown }).results)
+      ? (raw[0] as { results: unknown[] }).results
+      : raw
+  ) as Record<string, unknown>[];
+  if (!Array.isArray(rows))
+    throw new Error("expected an array of listed records");
+  // A row without its provider could belong to anyone; refuse the export
+  // rather than guess it is Petra's.
+  const unnamed = rows.filter((r) => !r.source_provider);
+  if (unnamed.length > 0) {
+    throw new Error(
+      `${unnamed.length} listed row(s) have no source_provider; re-export with that column`,
+    );
+  }
+  const petra = rows.filter((r) => r.source_provider === "petra");
+  // The stored evidence hash is the snapshot guard: if another import lands
+  // between the export and the update, the UPDATE matches nothing.
+  const unmarked = petra.filter((r) => !("source_missing_since" in r));
+  if (unmarked.length > 0) {
+    throw new Error(
+      `${unmarked.length} listed row(s) have no source_missing_since column; re-export with that column`,
+    );
+  }
+  const unhashed = petra.filter((r) => !r.source_payload_hash);
+  if (unhashed.length > 0) {
+    throw new Error(
+      `${unhashed.length} listed row(s) have no source_payload_hash; re-export with that column`,
+    );
+  }
+  return petra as unknown as ListedRecord[];
+}
+
+/** Minutes America/New_York is behind UTC at the instant `utcMs`. */
+function newYorkOffsetMinutes(utcMs: number): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(new Date(utcMs))
+      .map((p) => [p.type, p.value]),
+  );
+  const asUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+    Number(parts.second),
+  );
+  return Math.round((utcMs - asUtc) / 60000);
+}
+
+/**
+ * The feed's own "Generated MM-DD-YYYY at hh:mm:ssam" stamp as epoch ms,
+ * read as New York local time (EST or EDT, whichever was in force). The
+ * stock check time must be when Petra made the file, not when we read it,
+ * or an old file would look fresh.
+ */
+export function generatedStampToEpochMs(
+  stamp: string | null | undefined,
+): number | null {
+  const m =
+    /^Generated\s+(\d{1,2})-(\d{1,2})-(\d{4})\s+at\s+(\d{1,2}):(\d{2}):(\d{2})\s*(am|pm)$/i.exec(
+      (stamp ?? "").trim(),
+    );
+  if (!m) return null;
+  const [month, day, year, hour12, minute, second] = m.slice(1, 7).map(Number);
+  // A stamp that names no real calendar time is unreadable, never "fixed up".
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInMonth ||
+    hour12 < 1 ||
+    hour12 > 12 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return null;
+  }
+  let hour = hour12 % 12;
+  if (m[7].toLowerCase() === "pm") hour += 12;
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  // Guess with the offset at that wall time, then correct once, which
+  // settles on the right side of a daylight-saving change.
+  let utc = wallAsUtc + newYorkOffsetMinutes(wallAsUtc) * 60000;
+  utc = wallAsUtc + newYorkOffsetMinutes(utc) * 60000;
+  return utc;
+}
+
+const dollars = (cents: number | null | undefined) =>
+  cents === null || cents === undefined
+    ? "none"
+    : `$${(cents / 100).toFixed(2)}`;
+
+export type RefreshUpdate = {
+  record: ListedRecord;
+  row: NormalizedSourceRow;
+  qty: number;
+  poEtaDate: string | null;
+  notes: string[];
+};
+export type RefreshHold = { record: ListedRecord; reason: string };
+
+/** One guarded UPDATE, parameterized. Every guard is a snapshot of the export. */
+export const REFRESH_UPDATE_SQL =
+  "UPDATE inventory_records SET qty_on_hand = ?, po_eta_date = ?, " +
+  "availability_checked_at = ?, retrieved_at = ?, source_evidence_ref = ?, " +
+  "source_payload_hash = ?, normalization_version = ?, source_missing_since = NULL " +
+  "WHERE gs_id = ? AND source_provider = 'petra' AND source_id = ? AND state = 'listed' " +
+  "AND approved_selling_price_cents = ? AND source_payload_hash = ? " +
+  // A newer import that found the item missing changes this marker.
+  "AND source_missing_since IS ? " +
+  // Never let an older file replace a newer stock check.
+  "AND (availability_checked_at IS NULL OR availability_checked_at < ?)";
+
+export function refreshParams(
+  u: RefreshUpdate,
+  now: number,
+  retrievedAt: number,
+): (string | number | null)[] {
+  return [
+    u.qty,
+    u.poEtaDate,
+    now,
+    retrievedAt,
+    u.row.sourceEvidenceRef,
+    u.row.sourcePayloadHash,
+    PETRA_NORMALIZATION_VERSION,
+    u.record.gs_id,
+    u.record.source_id,
+    Number(u.record.approved_selling_price_cents),
+    u.record.source_payload_hash,
+    u.record.source_missing_since == null
+      ? null
+      : Number(u.record.source_missing_since),
+    now,
+  ];
+}
+
+const sqlLiteral = (value: string | number | null) =>
+  value === null
+    ? "NULL"
+    : typeof value === "number"
+      ? String(value)
+      : `'${value.replace(/'/g, "''")}'`;
+
+/** The same UPDATE with values inlined, for an operator to read and run by hand. */
+export function inlineSql(params: (string | number | null)[]): string {
+  let i = 0;
+  return `${REFRESH_UPDATE_SQL.replace(/\?/g, () => sqlLiteral(params[i++]))};`;
+}
+
+/**
+ * Pure planner: which listed records get a stock refresh, which are held and
+ * why, and the SQL for the refreshes. `now` is the new stock check time
+ * (when Petra made the file); `retrievedAt` is when GearSwipe read it.
+ */
+export function planStockRefresh(
+  feedRows: NormalizedSourceRow[],
+  listed: ListedRecord[],
+  now: number,
+  retrievedAt: number = now,
+) {
+  if (!Number.isInteger(now) || now <= 0)
+    throw new Error("now must be epoch milliseconds");
+  if (!Number.isInteger(retrievedAt) || retrievedAt <= 0)
+    throw new Error("retrievedAt must be epoch milliseconds");
+  const bySku = new Map<string, NormalizedSourceRow>();
+  for (const row of feedRows)
+    if (!bySku.has(row.sourceId)) bySku.set(row.sourceId, row);
+
+  const updates: RefreshUpdate[] = [];
+  const held: RefreshHold[] = [];
+  for (const record of listed) {
+    const row = bySku.get(record.source_id);
+    if (!row) {
+      held.push({ record, reason: "not in this Petra file" });
+      continue;
+    }
+    if (
+      record.availability_checked_at != null &&
+      Number(record.availability_checked_at) >= now
+    ) {
+      held.push({
+        record,
+        reason: "a stock check as new as this file is already stored",
+      });
+      continue;
+    }
+    const price = record.approved_selling_price_cents;
+    const cost = row.dealerCostCents;
+    if (cost === null || !Number.isFinite(cost) || cost <= 0) {
+      // Same fail-closed rule as the importer: no usable cost, no refresh.
+      held.push({
+        record,
+        reason: "Petra cost is blank, zero or unreadable in this file",
+      });
+      continue;
+    }
+    if (price <= cost) {
+      held.push({
+        record,
+        reason: `Petra cost is now ${dollars(cost)}, at or above the ${dollars(price)} price`,
+      });
+      continue;
+    }
+    if (row.mapCents !== null && price < row.mapCents) {
+      held.push({
+        record,
+        reason: `MAP is now ${dollars(row.mapCents)}, above the ${dollars(price)} price`,
+      });
+      continue;
+    }
+    const notes: string[] = [];
+    if (cost !== record.dealer_cost_cents)
+      notes.push(
+        `cost ${dollars(record.dealer_cost_cents)} -> ${dollars(cost)}`,
+      );
+    if (row.mapCents !== record.map_cents)
+      notes.push(
+        `MAP ${dollars(record.map_cents)} -> ${dollars(row.mapCents)}`,
+      );
+    if (row.qtyOnHand <= 0) notes.push("out of stock: drops off the shop");
+    updates.push({
+      record,
+      row,
+      qty: Math.max(0, row.qtyOnHand),
+      poEtaDate: row.poEtaDate,
+      notes,
+    });
+  }
+
+  const sql = updates.map((u) => inlineSql(refreshParams(u, now, retrievedAt)));
+  return { updates, held, sql };
+}
+
+type StatementLike = {
+  bind(...values: (string | number | null)[]): StatementLike;
+  run(): Promise<{ meta?: { changes?: number } }>;
+};
+export type RefreshDb = {
+  prepare(sql: string): StatementLike;
+  batch?(
+    statements: StatementLike[],
+  ): Promise<{ meta?: { changes?: number } }[]>;
+};
+
+/** Reads the listed export straight from D1, with every guard column. */
+export async function loadListedFromDb(db: {
+  prepare(sql: string): { all<T>(): Promise<{ results: T[] }> };
+}): Promise<ListedRecord[]> {
+  const { results } = await db
+    .prepare(LISTED_FOR_REFRESH_SQL)
+    .all<Record<string, unknown>>();
+  return loadListed(results);
+}
+
+/**
+ * Applies a plan's updates in one D1 batch (all or nothing). Each UPDATE
+ * still carries its guards, so a record that changed since the plan was
+ * made is skipped (0 changes) rather than overwritten.
+ */
+export async function applyStockRefresh(
+  db: RefreshDb,
+  updates: RefreshUpdate[],
+  now: number,
+  retrievedAt: number,
+): Promise<{ applied: string[]; skipped: string[] }> {
+  const statements = updates.map((u) =>
+    db.prepare(REFRESH_UPDATE_SQL).bind(...refreshParams(u, now, retrievedAt)),
+  );
+  const results = db.batch
+    ? await db.batch(statements)
+    : await Promise.all(statements.map((s) => s.run()));
+  const applied: string[] = [];
+  const skipped: string[] = [];
+  results.forEach((result, i) => {
+    ((result.meta?.changes ?? 0) > 0 ? applied : skipped).push(
+      updates[i].record.source_id,
+    );
+  });
+  return { applied, skipped };
+}
+
+/** Decodes and parses an uploaded Petra file the way the importer does. */
+export function decodePetraBytes(bytes: ArrayBuffer | Uint8Array): string {
+  return new TextDecoder("windows-1252").decode(bytes);
+}
+
+export type StockFreshness = {
+  listedCount: number;
+  oldestCheckedAt: number | null;
+  /** When checkout starts refusing the oldest item. */
+  expiresAt: number | null;
+  level: "ok" | "soon" | "expired" | "none";
+};
+
+/** How close the listed items are to the checkout stock-check limit. */
+export function stockFreshness(
+  rows: { availability_checked_at: number | null }[],
+  nowMs: number,
+  warnDays = 2,
+): StockFreshness {
+  if (rows.length === 0)
+    return {
+      listedCount: 0,
+      oldestCheckedAt: null,
+      expiresAt: null,
+      level: "none",
+    };
+  const checks = rows.map((r) => r.availability_checked_at);
+  // An item with no stock check at all can't be bought; treat it as expired.
+  if (checks.some((c) => c == null))
+    return {
+      listedCount: rows.length,
+      oldestCheckedAt: null,
+      expiresAt: null,
+      level: "expired",
+    };
+  const oldest = Math.min(...(checks as number[]));
+  const expiresAt = oldest + STOCK_CHECK_MAX_AGE_DAYS * DAY_MS;
+  const level =
+    nowMs >= expiresAt
+      ? "expired"
+      : expiresAt - nowMs <= warnDays * DAY_MS
+        ? "soon"
+        : "ok";
+  return {
+    listedCount: rows.length,
+    oldestCheckedAt: oldest,
+    expiresAt,
+    level,
+  };
+}
