@@ -33,6 +33,7 @@ function listedFor(sku, overrides = {}) {
     source_payload_hash: `stored-hash-${sku}`,
     source_missing_since: null,
     newest_pending_proposal_at: null,
+    newest_import_at: null,
     source_id: sku,
     qty_on_hand: row.qtyOnHand,
     po_eta_date: row.poEtaDate,
@@ -166,6 +167,8 @@ test("reads listed rows from a D1 response or a plain array, and rejects a bad c
   assert.throws(() => loadListed([unmarked]), /source_missing_since/);
   const { newest_pending_proposal_at: _proposal, ...unproposed } = rows[0];
   assert.throws(() => loadListed([unproposed]), /newest_pending_proposal_at/);
+  const { newest_import_at: _import, ...unimported } = rows[0];
+  assert.throws(() => loadListed([unimported]), /newest_import_at/);
   assert.deepEqual(
     loadListed([...rows, { ...rows[0], source_provider: "dh" }]),
     rows,
@@ -193,6 +196,16 @@ test("holds an item with a pending change from an import as new as the file", ()
   const { updates, held } = planStockRefresh(FEED.rows, [newer, older], NOW);
   assert.deepEqual(updates.map((u) => u.record.source_id), ["HBSF20G5SIOT"]);
   assert.match(held[0].reason, /waiting for review/);
+});
+
+test("holds every item when a newer Petra file was already fully imported", () => {
+  // A newer import may have found the item missing again, or seen a change it
+  // didn't file twice; neither leaves a per-item mark newer than this file.
+  const newer = listedFor("PIOTSA2000LB", { newest_import_at: NOW + 1000 });
+  const same = listedFor("HBSF20G5SIOT", { newest_import_at: NOW });
+  const { updates, held } = planStockRefresh(FEED.rows, [newer, same], NOW);
+  assert.deepEqual(updates.map((u) => u.record.source_id), ["HBSF20G5SIOT"]);
+  assert.match(held[0].reason, /newer Petra file was already imported/);
 });
 
 test("the new check time comes from Petra's Generated stamp, read as New York time", async () => {
@@ -269,7 +282,7 @@ test("pending proposals are dated by their feed's own time, so the same file sti
   db.exec(`CREATE TABLE inventory_records (gs_id TEXT, source_provider TEXT, source_id TEXT, qty_on_hand INTEGER,
     po_eta_date TEXT, dealer_cost_cents INTEGER, map_cents INTEGER, approved_selling_price_cents INTEGER,
     availability_checked_at INTEGER, source_payload_hash TEXT, source_missing_since INTEGER, state TEXT);
-    CREATE TABLE inventory_import_runs (id TEXT, detail_json TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE inventory_import_runs (id TEXT, source_provider TEXT, status TEXT, started_at INTEGER, detail_json TEXT NOT NULL DEFAULT '{}');
     CREATE TABLE inventory_diff_proposals (id TEXT, gs_id TEXT, run_id TEXT, status TEXT, created_at INTEGER);`);
   const record = listedFor("PIOTSA2000LB", { availability_checked_at: NOW - 8 * 24 * 60 * 60 * 1000 });
   db.prepare(
@@ -277,10 +290,14 @@ test("pending proposals are dated by their feed's own time, so the same file sti
   ).run(record.gs_id, "petra", record.source_id, 1, null, record.dealer_cost_cents, record.map_cents,
     record.approved_selling_price_cents, record.availability_checked_at, record.source_payload_hash, null);
   // The full import ran 5 minutes after Petra made the file and parked a quantity change.
-  db.prepare("INSERT INTO inventory_import_runs VALUES ('run_1', ?)").run(JSON.stringify({ sourceCheckedAt: NOW }));
+  db.prepare("INSERT INTO inventory_import_runs VALUES ('run_1', 'petra', 'completed', ?, ?)").run(
+    NOW + 5 * 60 * 1000,
+    JSON.stringify({ sourceCheckedAt: NOW }),
+  );
   db.prepare("INSERT INTO inventory_diff_proposals VALUES ('p1', ?, 'run_1', 'pending', ?)").run(record.gs_id, NOW + 5 * 60 * 1000);
   const [row] = db.prepare(LISTED_FOR_REFRESH_SQL).all();
   assert.equal(row.newest_pending_proposal_at, NOW);
+  assert.equal(row.newest_import_at, NOW);
   const listed = loadListed([{ ...row }]);
   const sameFile = planStockRefresh(FEED.rows, listed, NOW);
   assert.equal(sameFile.updates.length, 1, JSON.stringify(sameFile.held));

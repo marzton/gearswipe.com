@@ -45,6 +45,8 @@ export type ListedRecord = {
   source_missing_since: number | null;
   /** created_at of the newest pending import proposal for this record. */
   newest_pending_proposal_at: number | null;
+  /** Feed time of the newest completed full import for this provider. */
+  newest_import_at: number | null;
 };
 
 /** The export the plan needs; every column feeds a guard. */
@@ -57,7 +59,13 @@ export const LISTED_FOR_REFRESH_SQL =
   "(SELECT MAX(COALESCE(json_extract(r.detail_json, '$.sourceCheckedAt'), p.created_at)) " +
   "FROM inventory_diff_proposals p LEFT JOIN inventory_import_runs r ON r.id = p.run_id " +
   "WHERE p.gs_id = inventory_records.gs_id AND p.status = 'pending') " +
-  "AS newest_pending_proposal_at " +
+  "AS newest_pending_proposal_at, " +
+  // The newest full import of this provider, by its feed's own time (or its
+  // start for runs that predate that field). A refresh file older than it
+  // could undo anything that import found: a missing row, a deduped change.
+  "(SELECT MAX(COALESCE(json_extract(r2.detail_json, '$.sourceCheckedAt'), r2.started_at)) " +
+  "FROM inventory_import_runs r2 WHERE r2.source_provider = inventory_records.source_provider " +
+  "AND r2.status = 'completed') AS newest_import_at " +
   "FROM inventory_records WHERE state = 'listed'";
 
 export function loadListed(raw: unknown): ListedRecord[] {
@@ -91,6 +99,12 @@ export function loadListed(raw: unknown): ListedRecord[] {
   if (unproposed.length > 0) {
     throw new Error(
       `${unproposed.length} listed row(s) have no newest_pending_proposal_at column; re-export with LISTED_FOR_REFRESH_SQL`,
+    );
+  }
+  const unimported = petra.filter((r) => !("newest_import_at" in r));
+  if (unimported.length > 0) {
+    throw new Error(
+      `${unimported.length} listed row(s) have no newest_import_at column; re-export with LISTED_FOR_REFRESH_SQL`,
     );
   }
   const unhashed = petra.filter((r) => !r.source_payload_hash);
@@ -265,6 +279,16 @@ export function planStockRefresh(
       held.push({
         record,
         reason: "a stock check as new as this file is already stored",
+      });
+      continue;
+    }
+    // A full import of a newer Petra file already ran. Whatever it found
+    // (a row missing again, a change it didn't file twice) is newer than
+    // this file, so this file can't renew the stock check.
+    if (record.newest_import_at != null && Number(record.newest_import_at) > now) {
+      held.push({
+        record,
+        reason: "a newer Petra file was already imported",
       });
       continue;
     }
