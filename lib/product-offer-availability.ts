@@ -5,7 +5,14 @@ import {
 } from "./dropship-checkout.ts";
 import { countAvailableKeysForCheckout, reservationCutoff, type D1Like } from "./license-pool.ts";
 import { isStripeCheckoutProductId, type StoreProduct } from "./store-catalog.ts";
-import { CHECKOUT_RESERVATION_TTL_MINUTES, getStripeEnv, isLiveSecretKey } from "./stripe-checkout.ts";
+import {
+  CHECKOUT_RESERVATION_TTL_MINUTES,
+  getStripeEnv,
+  isLiveSecretKey,
+  isStripeCheckoutConfigured,
+  isStripeLiveModeEnabled,
+  type StripeEnv,
+} from "./stripe-checkout.ts";
 
 export type OfferAvailability = "InStock" | "OutOfStock";
 
@@ -26,16 +33,28 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *   checkout's Stripe mode (else reserveDropshipOrder returns nothing).
  *
  * Returns null when availability can't be verified (no database, a failed
- * lookup, or a product whose purchase is not a checkout here, such as the
+ * lookup, Stripe checkout not configured the way createStripeClient
+ * requires, or a product whose purchase is not a checkout here, such as the
  * email-form "buy" items); the page then emits no Offer at all.
  */
+export type OfferAvailabilityOptions = {
+  now?: number;
+  /** Defaults to the runtime Stripe configuration (getStripeEnv). */
+  stripeEnv?: StripeEnv;
+  /** Defaults to STRIPE_LIVE_MODE (isStripeLiveModeEnabled). */
+  liveModeEnabled?: boolean;
+};
+
 export async function resolveOfferAvailability(
   db: D1Like | undefined,
   product: Pick<StoreProduct, "id" | "actionType">,
-  now: number = Date.now(),
-  livemode?: boolean,
+  options: OfferAvailabilityOptions = {},
 ): Promise<OfferAvailability | null> {
   if (!db) return null;
+  const now = options.now ?? Date.now();
+  const stripeEnv = options.stripeEnv ?? getStripeEnv();
+  const liveModeEnabled = options.liveModeEnabled ?? isStripeLiveModeEnabled();
+  if (!isStripeCheckoutConfigured(stripeEnv, liveModeEnabled)) return null;
   try {
     if (product.actionType === "dropship") {
       const record = await findDropshipProduct(db, product.id);
@@ -45,7 +64,7 @@ export async function resolveOfferAvailability(
       }
       // Same mode rule as app/api/store/dropship-checkout: a live key sells
       // live stock, anything else counts test orders.
-      const live = livemode ?? isLiveSecretKey(getStripeEnv().STRIPE_SECRET_KEY);
+      const live = isLiveSecretKey(stripeEnv.STRIPE_SECRET_KEY);
       const left = await countDropshipUnitsLeft(db, record, { now, livemode: live });
       return left > 0 ? "InStock" : "OutOfStock";
     }

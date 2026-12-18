@@ -144,6 +144,9 @@ function createDb() {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+// Placeholder key shapes only; no request ever reaches Stripe in these tests.
+const TEST_STRIPE = { stripeEnv: { STRIPE_SECRET_KEY: "sk_test_placeholder" }, liveModeEnabled: false };
+const LIVE_STRIPE = { stripeEnv: { STRIPE_SECRET_KEY: "sk_live_placeholder" }, liveModeEnabled: true };
 
 function insertListed(sqlite, gsId, availabilityCheckedAt, overrides = {}) {
   const row = {
@@ -186,7 +189,7 @@ test("a dropship product is in stock only while its stock check is fresh", async
   insertListed(sqlite, "inv_stale", now - (DROPSHIP_STOCK_MAX_AGE_DAYS + 1) * DAY);
   insertListed(sqlite, "inv_empty", now - DAY, { qty_on_hand: 0 });
 
-  const check = (id) => resolveOfferAvailability(db, { id, actionType: "dropship" }, now, false);
+  const check = (id) => resolveOfferAvailability(db, { id, actionType: "dropship" }, { ...TEST_STRIPE, now });
   assert.equal(await check("inv_fresh"), "InStock");
   assert.equal(await check("inv_stale"), "OutOfStock");
   assert.equal(await check("inv_empty"), "OutOfStock");
@@ -196,29 +199,42 @@ test("a dropship product is in stock only while its stock check is fresh", async
 test("a license-key product is in stock only while an unreserved key remains", async () => {
   const { db } = createDb();
   const key = { id: "windows-11-pro-key", actionType: "buy" };
-  assert.equal(await resolveOfferAvailability(db, key), "OutOfStock");
+  assert.equal(await resolveOfferAvailability(db, key, TEST_STRIPE), "OutOfStock");
 
   await insertLicenseKeys(db, key.id, ["KEY-ONE"]);
-  assert.equal(await resolveOfferAvailability(db, key), "InStock");
+  assert.equal(await resolveOfferAvailability(db, key, TEST_STRIPE), "InStock");
 
   await createOrder(db, { productId: key.id, amountCents: 549 });
-  assert.equal(await resolveOfferAvailability(db, key), "OutOfStock");
+  assert.equal(await resolveOfferAvailability(db, key, TEST_STRIPE), "OutOfStock");
 });
 
 test("availability is unverified without a database, on errors, and for email-form items", async () => {
   const { db } = createDb();
-  assert.equal(
-    await resolveOfferAvailability(undefined, { id: "windows-11-pro-key", actionType: "buy" }),
-    null,
-  );
-  assert.equal(await resolveOfferAvailability(db, { id: "yubikey-5-nfc", actionType: "buy" }), null);
-  assert.equal(await resolveOfferAvailability(db, { id: "custom-pc-build", actionType: "quote" }), null);
+  const key = { id: "windows-11-pro-key", actionType: "buy" };
+  await insertLicenseKeys(db, key.id, ["KEY-ONE"]);
+  assert.equal(await resolveOfferAvailability(undefined, key, TEST_STRIPE), null);
+  assert.equal(await resolveOfferAvailability(db, { id: "yubikey-5-nfc", actionType: "buy" }, TEST_STRIPE), null);
+  assert.equal(await resolveOfferAvailability(db, { id: "custom-pc-build", actionType: "quote" }, TEST_STRIPE), null);
 
   const broken = { prepare() { throw new Error("no such table"); } };
+  assert.equal(await resolveOfferAvailability(broken, key, TEST_STRIPE), null);
+});
+
+test("no offer while Stripe checkout would refuse the request", async () => {
+  const { db } = createDb();
+  const key = { id: "windows-11-pro-key", actionType: "buy" };
+  await insertLicenseKeys(db, key.id, ["KEY-ONE"]);
+
+  assert.equal(await resolveOfferAvailability(db, key, { stripeEnv: {}, liveModeEnabled: false }), null);
   assert.equal(
-    await resolveOfferAvailability(broken, { id: "windows-11-pro-key", actionType: "buy" }),
+    await resolveOfferAvailability(db, key, { ...LIVE_STRIPE, liveModeEnabled: false }),
     null,
   );
+  assert.equal(
+    await resolveOfferAvailability(db, key, { stripeEnv: { STRIPE_SECRET_KEY: "pk_test_x" }, liveModeEnabled: true }),
+    null,
+  );
+  assert.equal(await resolveOfferAvailability(db, key, LIVE_STRIPE), "InStock");
 });
 
 test("a dropship product is out of stock once every unit is sold or held, per Stripe mode", async () => {
@@ -227,13 +243,13 @@ test("a dropship product is out of stock once every unit is sold or held, per St
   insertListed(sqlite, "inv_last_unit", now - DAY, { qty_on_hand: 1 });
   const product = { id: "inv_last_unit", actionType: "dropship" };
 
-  assert.equal(await resolveOfferAvailability(db, product, now, false), "InStock");
+  assert.equal(await resolveOfferAvailability(db, product, { ...TEST_STRIPE, now }), "InStock");
 
   const record = await findDropshipProduct(db, "inv_last_unit");
   assert.ok(await reserveDropshipOrder(db, { product: record, now, livemode: false }));
   assert.equal(await reserveDropshipOrder(db, { product: record, now, livemode: false }), null);
 
-  assert.equal(await resolveOfferAvailability(db, product, now, false), "OutOfStock");
+  assert.equal(await resolveOfferAvailability(db, product, { ...TEST_STRIPE, now }), "OutOfStock");
   // A test-mode hold never takes live stock.
-  assert.equal(await resolveOfferAvailability(db, product, now, true), "InStock");
+  assert.equal(await resolveOfferAvailability(db, product, { ...LIVE_STRIPE, now }), "InStock");
 });
