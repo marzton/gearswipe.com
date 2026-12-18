@@ -45,12 +45,12 @@ test("the added-to-cart spray is mounted once, takes no taps and is announced", 
 
 test("every shop card's image and name open the item's own page", () => {
   const catalog = read("components/storefront-catalog.tsx");
-  const links = catalog.match(/<Link href=\{`\/shop\/\$\{encodeURIComponent\(product\.id\)\}`\}/g) ?? [];
+  const links = catalog.match(/<Link\s+href=\{`\/shop\/\$\{encodeURIComponent\(product\.id\)\}`\}/g) ?? [];
   assert.equal(links.length, 2);
   assert.doesNotMatch(catalog, /product\.actionType === "dropship" \? \(\s*<Link/);
   // The image link is a real link for keyboard and screen-reader users too.
   assert.doesNotMatch(catalog, /tabIndex=\{-1\} aria-hidden="true"/);
-  assert.match(catalog, /alt=\{product\.name\}/);
+  assert.match(catalog, /aria-label=\{`View \$\{product\.name\}`\}/);
 });
 
 test("the custom PC build page and its links are gone", () => {
