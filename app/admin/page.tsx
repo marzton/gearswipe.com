@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/Header';
 import { pilotOrigin } from '@/lib/ad-pilot/rules';
+import type { AdminOverview } from '@/lib/admin-overview';
 
 interface ContentStats {
   fieldTests: number;
@@ -54,23 +55,21 @@ export default function AdminDashboard() {
           ? subscribers.filter((s: { confirmed?: boolean }) => s.confirmed).length
           : 0;
 
-        setStats({
+        setContent({
           fieldTests: Array.isArray(fieldTests) ? fieldTests.length : 0,
           products: Array.isArray(products) ? products.length : 0,
           comparisons: Array.isArray(comparisons) ? comparisons.length : 0,
-          subscribers: subs.length,
-          confirmedSubscribers: subs.filter(
-            (s: { confirmed?: boolean }) => s.confirmed,
-          ).length,
+          subscribers: Array.isArray(subscribers) ? subscribers.length : 0,
+          confirmedSubscribers: confirmedSubs,
         });
-      } else {
-        console.error('Failed to load content stats:', contentResult.reason);
+      } catch (err) {
+        console.error('Failed to load content stats:', err);
+      } finally {
+        setLoading(false);
       }
-
-      setLoading(false);
     }
 
-    load();
+    loadStats();
   }, []);
 
   const today = new Date().toLocaleDateString('en-US', {
