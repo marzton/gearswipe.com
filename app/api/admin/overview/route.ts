@@ -29,7 +29,7 @@ export async function GET() {
     const now = Date.now();
     const [summary, waiting, inventory] = await Promise.all([
       loadSalesSummary(db, { now }),
-      listOrdersNeedingOwner(db),
+listOrdersNeedingOwner(db, { livemodeOnly: true, limit: 5 }),
       loadInventoryRows(db, { now }),
     ]);
     return Response.json(buildAdminOverview(summary, waiting, inventory, now));
