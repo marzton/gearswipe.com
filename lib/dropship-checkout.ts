@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 
 import type { D1Like } from "./license-pool.ts";
+import { GEARSWIPE_STATEMENT_DESCRIPTOR_SUFFIX } from "./statement-descriptor.ts";
 import type { StripeClientLike } from "./stripe-checkout.ts";
 
 /**
@@ -49,9 +50,13 @@ export class DropshipCheckoutError extends Error {
     | "sold_out"
     | "too_many_holds";
 
-  constructor(code: DropshipCheckoutError["code"], message: string) {
+  /** The cart item that failed, when a cart checkout names one. */
+  readonly productId: string | null;
+
+  constructor(code: DropshipCheckoutError["code"], message: string, productId: string | null = null) {
     super(message);
     this.code = code;
+    this.productId = productId;
   }
 }
 
@@ -127,6 +132,8 @@ export type DropshipOrderRow = {
   /** Sales tax Stripe Tax added, and price + tax; null before tax was on. */
   tax_cents?: number | null;
   total_cents?: number | null;
+  /** Shared by the lines of one cart paid in one Stripe Checkout (migration 0018). */
+  checkout_id?: string | null;
 };
 
 function productName(row: DropshipProductRow): string {
@@ -148,11 +155,50 @@ export async function findDropshipProduct(
 }
 
 /**
+ * Orders that hold a unit of one record in one Stripe mode: sold, sent to
+ * the supplier, shipped, or pending inside the reservation window. Binds
+ * gs_id, livemode (0/1) and the pending cutoff, in that order. Shared by
+ * reserveDropshipOrder and countDropshipUnitsLeft so stock shown elsewhere
+ * can never disagree with what checkout will sell.
+ */
+const DROPSHIP_UNITS_HELD_WHERE = `gs_id = ?
+                  AND COALESCE(livemode, 0) = ?
+                  AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
+                       OR (status = 'pending' AND created_at > ?))`;
+
+/**
+ * Units of a record a new checkout could still reserve: the supplier's
+ * stock on hand minus the units held by orders in the same Stripe mode
+ * (DROPSHIP_UNITS_HELD_WHERE). Never negative.
+ */
+export async function countDropshipUnitsLeft(
+  db: D1Like,
+  product: Pick<DropshipProductRow, "gs_id" | "qty_on_hand">,
+  input: { now: number; livemode?: boolean },
+): Promise<number> {
+  const pendingCutoff = input.now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS held FROM gearswipe_dropship_orders WHERE ${DROPSHIP_UNITS_HELD_WHERE}`)
+    .bind(product.gs_id, input.livemode === true ? 1 : 0, pendingCutoff)
+    .first<{ held: number }>();
+  return Math.max(0, product.qty_on_hand - Number(row?.held ?? 0));
+}
+
+/**
  * Insert a pending order only while sold or held units for this record
  * stay below the supplier's stock on hand. Shipped orders still count:
  * qty_on_hand is a feed snapshot and isn't decremented when a unit ships. One statement, so two buyers can't
  * both take the last unit. Returns null when nothing is left to sell.
  */
+/**
+ * Open checkouts on one network, each cart counting once. Binds hold_key,
+ * the pending cutoff, and the checkout being built twice (or NULL twice),
+ * which is left out so a cart's own lines never count against it.
+ */
+const OPEN_HOLDS_COUNT_SQL = `SELECT COUNT(DISTINCT COALESCE(checkout_id, id)) AS n FROM gearswipe_dropship_orders
+                    WHERE hold_key = ? AND status = 'pending' AND created_at > ?
+                      AND (? IS NULL OR checkout_id IS NULL OR checkout_id <> ?)`;
+
 export async function reserveDropshipOrder(
   db: D1Like,
   input: {
@@ -161,6 +207,8 @@ export async function reserveDropshipOrder(
     livemode?: boolean;
     holdKey?: string | null;
     holdOwner?: string | null;
+    /** Set for a line of a cart checkout (see createDropshipCartCheckoutSession). */
+    checkoutId?: string | null;
   },
 ): Promise<DropshipOrderRow | null> {
   const { product, now } = input;
@@ -173,16 +221,11 @@ export async function reserveDropshipOrder(
     .prepare(
       `INSERT INTO gearswipe_dropship_orders
          (id, gs_id, source_provider, source_sku, product_name, quantity,
-          amount_cents, currency, status, livemode, hold_key, hold_owner, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?, ?, ?, ?
+          amount_cents, currency, status, livemode, hold_key, hold_owner, checkout_id, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, 1, ?, 'usd', 'pending', ?, ?, ?, ?, ?, ?
         WHERE (SELECT COUNT(*) FROM gearswipe_dropship_orders
-                WHERE gs_id = ?
-                  AND COALESCE(livemode, 0) = ?
-                  AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
-                       OR (status = 'pending' AND created_at > ?))) < ?
-          AND (? IS NULL
-               OR (SELECT COUNT(*) FROM gearswipe_dropship_orders
-                    WHERE hold_key = ? AND status = 'pending' AND created_at > ?) < ?)`,
+                WHERE ${DROPSHIP_UNITS_HELD_WHERE}) < ?
+          AND (? IS NULL OR (${OPEN_HOLDS_COUNT_SQL}) < ?)`,
     )
     .bind(
       id,
@@ -194,6 +237,7 @@ export async function reserveDropshipOrder(
       mode,
       input.holdKey ?? null,
       input.holdOwner ?? null,
+      input.checkoutId ?? null,
       now,
       now,
       product.gs_id,
@@ -203,6 +247,8 @@ export async function reserveDropshipOrder(
       input.holdKey ?? null,
       input.holdKey ?? null,
       pendingCutoff,
+      input.checkoutId ?? null,
+      input.checkoutId ?? null,
       DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER,
     )
     .run();
@@ -230,6 +276,41 @@ export async function getDropshipOrderBySessionId(
     .first<DropshipOrderRow>();
 }
 
+/**
+ * Every line of the order: the lines sharing its checkout_id (lead line,
+ * the one holding the Stripe session, first), or just the order itself.
+ */
+export async function getDropshipOrderLines(
+  db: D1Like,
+  order: DropshipOrderRow,
+): Promise<DropshipOrderRow[]> {
+  if (!order.checkout_id) return [order];
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM gearswipe_dropship_orders WHERE checkout_id = ?
+        ORDER BY (stripe_session_id IS NULL), created_at, rowid`,
+    )
+    .bind(order.checkout_id)
+    .all<DropshipOrderRow>();
+  return results?.length ? results : [order];
+}
+
+/** Free every still-pending line of the order's checkout (or the order alone). */
+async function markOrderPendingExpired(
+  db: D1Like,
+  order: Pick<DropshipOrderRow, "id" | "checkout_id">,
+  now: number,
+): Promise<number> {
+  if (!order.checkout_id) return markPendingExpired(db, order.id, now);
+  const result = await db
+    .prepare(
+      "UPDATE gearswipe_dropship_orders SET status = 'expired', updated_at = ? WHERE checkout_id = ? AND status = 'pending'",
+    )
+    .bind(now, order.checkout_id)
+    .run();
+  return result.meta?.changes ?? 0;
+}
+
 async function markPendingExpired(db: D1Like, id: string, now: number): Promise<number> {
   const result = await db
     .prepare(
@@ -243,17 +324,36 @@ async function markPendingExpired(db: D1Like, id: string, now: number): Promise<
 /** Stripe's tax code for general tangible goods. */
 export const DROPSHIP_TAX_CODE = "txcd_99999999";
 
-export function buildDropshipSessionParams(input: {
-  product: DropshipProductRow;
-  orderId: string;
-  origin: string;
-  sessionExpiresAt: number;
-  /** Add sales tax with Stripe Tax, based on the shipping address. */
-  automaticTax?: boolean;
-}): Stripe.Checkout.SessionCreateParams {
-  const automaticTax = input.automaticTax === true;
-  const { product, orderId, origin } = input;
+function dropshipLineItem(
+  product: DropshipProductRow,
+  automaticTax: boolean,
+): Stripe.Checkout.SessionCreateParams.LineItem {
   const description = (product.gs_description ?? "").trim();
+  return {
+    quantity: 1,
+    price_data: {
+      currency: "usd",
+      unit_amount: product.approved_selling_price_cents,
+      // With Stripe Tax, tax is added on top of the listed price.
+      ...(automaticTax ? { tax_behavior: "exclusive" as const } : {}),
+      product_data: {
+        name: productName(product),
+        ...(automaticTax ? { tax_code: DROPSHIP_TAX_CODE } : {}),
+        ...(description ? { description: description.slice(0, 500) } : {}),
+      },
+    },
+  };
+}
+
+function dropshipSessionBase(input: {
+  products: DropshipProductRow[];
+  metadata: Record<string, string>;
+  origin: string;
+  cancelUrl: string;
+  sessionExpiresAt: number;
+  automaticTax: boolean;
+}): Stripe.Checkout.SessionCreateParams {
+  const { automaticTax, origin, metadata } = input;
   return {
     mode: "payment",
     // Payment methods come from the Stripe Dashboard. Bank debits are left
@@ -272,39 +372,66 @@ export function buildDropshipSessionParams(input: {
     },
     ...(automaticTax ? { automatic_tax: { enabled: true } } : {}),
     expires_at: input.sessionExpiresAt,
-    line_items: [
-      {
-        quantity: 1,
-        price_data: {
-          currency: "usd",
-          unit_amount: product.approved_selling_price_cents,
-          // With Stripe Tax, tax is added on top of the listed price.
-          ...(automaticTax ? { tax_behavior: "exclusive" as const } : {}),
-          product_data: {
-            name: productName(product),
-            ...(automaticTax ? { tax_code: DROPSHIP_TAX_CODE } : {}),
-            ...(description ? { description: description.slice(0, 500) } : {}),
-          },
-        },
-      },
-    ],
+    line_items: input.products.map((product) => dropshipLineItem(product, automaticTax)),
     // The supplier ships straight to the buyer, so Checkout collects the
     // address. US only: the supplier's blind dropship covers the US.
     shipping_address_collection: { allowed_countries: ["US"] },
     phone_number_collection: { enabled: true },
-    metadata: {
-      gearswipe_dropship_order_id: orderId,
-      gearswipe_gs_id: product.gs_id,
-    },
-    payment_intent_data: {
-      metadata: {
-        gearswipe_dropship_order_id: orderId,
-        gearswipe_gs_id: product.gs_id,
-      },
-    },
+    metadata,
+    // Card statements read "GOLDSHORE* GEARSWIPE": shared account prefix
+    // from the Stripe Dashboard plus this GearSwipe suffix.
+    payment_intent_data: { metadata, statement_descriptor_suffix: GEARSWIPE_STATEMENT_DESCRIPTOR_SUFFIX },
     success_url: `${origin}/shop/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${origin}/shop/${encodeURIComponent(product.gs_id)}`,
+    cancel_url: input.cancelUrl,
   };
+}
+
+export function buildDropshipSessionParams(input: {
+  product: DropshipProductRow;
+  orderId: string;
+  origin: string;
+  sessionExpiresAt: number;
+  /** Add sales tax with Stripe Tax, based on the shipping address. */
+  automaticTax?: boolean;
+  /** Where Stripe's Back link returns: the cart, or the item's own page (default). */
+  returnTo?: "cart" | "product";
+}): Stripe.Checkout.SessionCreateParams {
+  const { product, orderId, origin } = input;
+  return dropshipSessionBase({
+    products: [product],
+    metadata: { gearswipe_dropship_order_id: orderId, gearswipe_gs_id: product.gs_id },
+    origin,
+    cancelUrl:
+      input.returnTo === "cart" ? `${origin}/cart` : `${origin}/shop/${encodeURIComponent(product.gs_id)}`,
+    sessionExpiresAt: input.sessionExpiresAt,
+    automaticTax: input.automaticTax === true,
+  });
+}
+
+/**
+ * One Stripe Checkout for a whole cart: one line item per item, one
+ * payment. The lead order id is the session's order id (what the webhook
+ * resolves first); the checkout id ties the other lines to it.
+ */
+export function buildDropshipCartSessionParams(input: {
+  products: DropshipProductRow[];
+  checkoutId: string;
+  leadOrderId: string;
+  origin: string;
+  sessionExpiresAt: number;
+  automaticTax?: boolean;
+}): Stripe.Checkout.SessionCreateParams {
+  return dropshipSessionBase({
+    products: input.products,
+    metadata: {
+      gearswipe_dropship_order_id: input.leadOrderId,
+      gearswipe_dropship_checkout_id: input.checkoutId,
+    },
+    origin: input.origin,
+    cancelUrl: `${input.origin}/cart`,
+    sessionExpiresAt: input.sessionExpiresAt,
+    automaticTax: input.automaticTax === true,
+  });
 }
 
 async function expireStripeSessionQuietly(stripe: StripeClientLike, sessionId: string) {
@@ -398,23 +525,78 @@ async function releaseOwnHolds(
   const expire = stripe.checkout.sessions.expire;
   if (!expire) return;
   const pendingCutoff = input.now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+  // A line of a cart checkout has no session id of its own; its lead
+  // line holds the checkout's session.
   const { results } = await db
     .prepare(
-      `SELECT id, stripe_session_id FROM gearswipe_dropship_orders
-        WHERE hold_owner = ? AND gs_id = ? AND status = 'pending'
-          AND stripe_session_id IS NOT NULL AND created_at > ?`,
+      `SELECT o.id, o.checkout_id,
+              COALESCE(o.stripe_session_id,
+                       (SELECT l.stripe_session_id FROM gearswipe_dropship_orders l
+                         WHERE l.checkout_id = o.checkout_id AND l.stripe_session_id IS NOT NULL)) AS session_id
+         FROM gearswipe_dropship_orders o
+        WHERE o.hold_owner = ? AND o.gs_id = ? AND o.status = 'pending' AND o.created_at > ?`,
     )
     .bind(input.holdOwner, input.gsId, pendingCutoff)
-    .all<{ id: string; stripe_session_id: string }>();
+    .all<{ id: string; checkout_id: string | null; session_id: string | null }>();
   for (const row of results ?? []) {
+    if (!row.session_id) continue;
     try {
-      await expire.call(stripe.checkout.sessions, row.stripe_session_id);
+      await expire.call(stripe.checkout.sessions, row.session_id);
     } catch {
       // Already paid or already closed: leave the row for the webhook.
       continue;
     }
-    await markPendingExpired(db, row.id, input.now);
+    await markOrderPendingExpired(db, row, input.now);
   }
+}
+
+export type DropshipBuyable = {
+  gsId: string;
+  name: string;
+  priceCents: number;
+};
+
+/**
+ * The same gates checkout applies (listing, fresh supplier stock check,
+ * units left in this Stripe mode), without reserving anything. Used by
+ * Buy now, which only adds the item to the cart: checkout still re-runs
+ * every gate and reserves the unit then. Throws DropshipCheckoutError.
+ */
+export async function checkDropshipBuyable(
+  db: D1Like,
+  gsId: string,
+  input: { now?: number; livemode?: boolean } = {},
+): Promise<DropshipBuyable> {
+  const now = input.now ?? Date.now();
+  const product = await findDropshipProduct(db, gsId);
+  if (!product) {
+    // A listed item whose supplier stock ran out fails the listing gate;
+    // tell the shopper it's sold out rather than unavailable.
+    const empty = GS_ID_PATTERN.test(gsId)
+      ? await db
+          .prepare(
+            "SELECT gs_title, source_title FROM inventory_records WHERE gs_id = ? AND state = 'listed' AND qty_on_hand <= 0",
+          )
+          .bind(gsId)
+          .first<{ gs_title: string | null; source_title: string }>()
+      : null;
+    if (empty) {
+      const name = (empty.gs_title ?? "").trim() || empty.source_title;
+      throw new DropshipCheckoutError("sold_out", `${name} is sold out.`);
+    }
+    throw new DropshipCheckoutError("unknown_product", "This item isn't available to buy right now.");
+  }
+  if (now - product.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+    throw new DropshipCheckoutError(
+      "stock_check_stale",
+      "We're confirming stock for this item. Please check back soon.",
+    );
+  }
+  const left = await countDropshipUnitsLeft(db, product, { now, livemode: input.livemode === true });
+  if (left < 1) {
+    throw new DropshipCheckoutError("sold_out", `${productName(product)} is sold out.`);
+  }
+  return { gsId: product.gs_id, name: productName(product), priceCents: product.approved_selling_price_cents };
 }
 
 export type DropshipCheckoutResult = {
@@ -437,6 +619,8 @@ export async function createDropshipCheckoutSession(input: {
   holdOwner?: string | null;
   /** Add sales tax with Stripe Tax (see isStripeTaxEnabled). */
   automaticTax?: boolean;
+  /** Where Stripe's Back link returns (see buildDropshipSessionParams). */
+  returnTo?: "cart" | "product";
 }): Promise<DropshipCheckoutResult> {
   const now = input.now ?? Date.now();
   const product = await findDropshipProduct(input.db, input.gsId);
@@ -470,11 +654,8 @@ export async function createDropshipCheckoutSession(input: {
     if (holdKey) {
       const pendingCutoff = now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
       const open = await input.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM gearswipe_dropship_orders
-            WHERE hold_key = ? AND status = 'pending' AND created_at > ?`,
-        )
-        .bind(holdKey, pendingCutoff)
+        .prepare(OPEN_HOLDS_COUNT_SQL)
+        .bind(holdKey, pendingCutoff, null, null)
         .first<{ n: number }>();
       if (Number(open?.n ?? 0) >= DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER) {
         throw new DropshipCheckoutError(
@@ -495,6 +676,7 @@ export async function createDropshipCheckoutSession(input: {
         origin: input.origin,
         sessionExpiresAt: Math.ceil(now / 1000) + DROPSHIP_SESSION_TTL_MINUTES * 60 + 60,
         automaticTax: input.automaticTax === true,
+        returnTo: input.returnTo,
       }),
     );
   } catch (error) {
@@ -532,6 +714,165 @@ export async function createDropshipCheckoutSession(input: {
   };
 }
 
+/** Most items one cart checkout takes; each is one unit of one listed record. */
+export const DROPSHIP_CART_MAX_ITEMS = 10;
+
+function newCheckoutId(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return `dsc_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * One Stripe Checkout for every gear item in a cart. Each item is checked
+ * with the same gates as a single checkout and reserved as its own order
+ * line (one unit), all sharing one checkout id; if any line can't be
+ * reserved, every line reserved so far is freed and nothing reaches
+ * Stripe. A cart with one item takes the single-item path unchanged.
+ * Prices come from the database, never from the request.
+ */
+export async function createDropshipCartCheckoutSession(input: {
+  db: D1Like;
+  stripe: StripeClientLike;
+  gsIds: string[];
+  origin: string;
+  now?: number;
+  livemode?: boolean;
+  holdKey?: string | null;
+  holdOwner?: string | null;
+  automaticTax?: boolean;
+}): Promise<DropshipCheckoutResult & { lines: DropshipOrderRow[] }> {
+  const now = input.now ?? Date.now();
+  const gsIds = [...new Set(input.gsIds.filter((id) => typeof id === "string" && id))];
+  if (gsIds.length === 0 || gsIds.length > DROPSHIP_CART_MAX_ITEMS) {
+    throw new DropshipCheckoutError(
+      "product_not_eligible",
+      `A cart checkout takes 1 to ${DROPSHIP_CART_MAX_ITEMS} items.`,
+    );
+  }
+  if (gsIds.length === 1) {
+    const single = await createDropshipCheckoutSession({ ...input, gsId: gsIds[0], now, returnTo: "cart" });
+    return { ...single, lines: [single.order] };
+  }
+
+  const products: DropshipProductRow[] = [];
+  for (const gsId of gsIds) {
+    const product = await findDropshipProduct(input.db, gsId);
+    if (!product) {
+      throw new DropshipCheckoutError(
+        "unknown_product",
+        "One item in your cart isn't available to buy right now. Remove it and try again.",
+        gsId,
+      );
+    }
+    if (now - product.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+      throw new DropshipCheckoutError(
+        "stock_check_stale",
+        `We're confirming stock for ${productName(product)}. Remove it to check out the rest, or try again soon.`,
+        gsId,
+      );
+    }
+    products.push(product);
+  }
+
+  const holdKey = input.holdKey ?? null;
+  const holdOwner = input.holdOwner ?? null;
+  if (holdOwner) {
+    for (const product of products) {
+      await releaseOwnHolds(input.db, input.stripe, { holdOwner, gsId: product.gs_id, now });
+    }
+  }
+
+  const checkoutId = newCheckoutId();
+  const lines: DropshipOrderRow[] = [];
+  for (const product of products) {
+    const line = await reserveDropshipOrder(input.db, {
+      product,
+      now,
+      livemode: input.livemode === true,
+      holdKey,
+      holdOwner,
+      checkoutId,
+    });
+    if (line) {
+      lines.push(line);
+      continue;
+    }
+    await markOrderPendingExpired(input.db, { id: checkoutId, checkout_id: checkoutId }, now);
+    if (holdKey) {
+      const pendingCutoff = now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+      const open = await input.db
+        .prepare(OPEN_HOLDS_COUNT_SQL)
+        .bind(holdKey, pendingCutoff, null, null)
+        .first<{ n: number }>();
+      if (Number(open?.n ?? 0) >= DROPSHIP_MAX_OPEN_HOLDS_PER_SHOPPER) {
+        throw new DropshipCheckoutError(
+          "too_many_holds",
+          "There are already several checkouts open from your network. Finish or close one, then try again in a few minutes.",
+        );
+      }
+    }
+    throw new DropshipCheckoutError(
+      "sold_out",
+      `${productName(product)} is sold out. Remove it to check out the rest.`,
+      product.gs_id,
+    );
+  }
+
+  const lead = lines[0];
+  let session: { id: string; url: string | null; livemode?: boolean };
+  try {
+    session = await input.stripe.checkout.sessions.create(
+      buildDropshipCartSessionParams({
+        products,
+        checkoutId,
+        leadOrderId: lead.id,
+        origin: input.origin,
+        sessionExpiresAt: Math.ceil(now / 1000) + DROPSHIP_SESSION_TTL_MINUTES * 60 + 60,
+        automaticTax: input.automaticTax === true,
+      }),
+    );
+  } catch (error) {
+    await markOrderPendingExpired(input.db, lead, now);
+    throw error;
+  }
+  if (!session.url) {
+    await expireStripeSessionQuietly(input.stripe, session.id);
+    await markOrderPendingExpired(input.db, lead, now);
+    throw new Error("Stripe did not return a Checkout URL.");
+  }
+
+  const mode = (session.livemode ?? input.livemode === true) ? 1 : 0;
+  const bound = await input.db
+    .prepare(
+      "UPDATE gearswipe_dropship_orders SET stripe_session_id = ?, livemode = ?, updated_at = ? WHERE id = ? AND stripe_session_id IS NULL AND status = 'pending'",
+    )
+    .bind(session.id, mode, now, lead.id)
+    .run();
+  const pendingLines = await input.db
+    .prepare("SELECT COUNT(*) AS n FROM gearswipe_dropship_orders WHERE checkout_id = ? AND status = 'pending'")
+    .bind(checkoutId)
+    .first<{ n: number }>();
+  if ((bound.meta?.changes ?? 0) === 0 || Number(pendingLines?.n ?? 0) !== lines.length) {
+    // A line was freed while Stripe was answering: never leave a payable
+    // page for a cart that no longer holds every item.
+    await expireStripeSessionQuietly(input.stripe, session.id);
+    await markOrderPendingExpired(input.db, lead, now);
+    throw new Error(`Failed to bind Stripe session ${session.id} to dropship checkout ${checkoutId}.`);
+  }
+  await input.db
+    .prepare("UPDATE gearswipe_dropship_orders SET livemode = ?, updated_at = ? WHERE checkout_id = ?")
+    .bind(mode, now, checkoutId)
+    .run();
+
+  const boundLines = lines.map((line, index) => ({
+    ...line,
+    livemode: mode,
+    ...(index === 0 ? { stripe_session_id: session.id } : {}),
+  }));
+  return { order: boundLines[0], sessionId: session.id, url: session.url, lines: boundLines };
+}
+
 type Address = {
   line1?: string | null;
   line2?: string | null;
@@ -550,7 +891,10 @@ export type DropshipWebhookSession = {
   total_details?: { amount_tax?: number | null } | null;
   currency?: string | null;
   livemode?: boolean | null;
-  metadata?: { gearswipe_dropship_order_id?: string | null } | null;
+  metadata?: {
+    gearswipe_dropship_order_id?: string | null;
+    gearswipe_dropship_checkout_id?: string | null;
+  } | null;
   customer_details?: {
     email?: string | null;
     name?: string | null;
@@ -593,7 +937,10 @@ async function resolveDropshipOrder(
 export type DropshipWebhookResult =
   | {
       status: "paid";
+      /** The lead line: the one holding the Stripe session. */
       order: DropshipOrderRow;
+      /** Every line paid in this session, lead first (one for a single item). */
+      lines: DropshipOrderRow[];
       firstTime: boolean;
       /** Set when what Stripe collected differs from the order's price. */
       paymentWarning?: string | null;
@@ -603,13 +950,29 @@ export type DropshipWebhookResult =
   | { status: "order_not_found" };
 
 /**
- * Record a paid dropship session. Idempotent: a repeated webhook for an
- * order that's already past pending changes nothing and reports
- * firstTime false. (Emails go out once because of their claim columns in
- * lib/dropship-notifications.ts; a repeat webhook doesn't retry a failed
- * email, the admin "resend" action does.) A paid session
- * is recorded even if a late expiry already marked the order expired,
- * because the money arrived and the buyer must be served or refunded.
+ * Split the session's sales tax across the lines in proportion to their
+ * prices, to the cent; the last line takes the rounding remainder. Each
+ * line's share is what a refund of that line gives back with its price.
+ */
+export function allocateTaxCents(amounts: number[], taxCents: number): number[] {
+  const total = amounts.reduce((sum, amount) => sum + amount, 0);
+  if (amounts.length === 0) return [];
+  if (total <= 0 || taxCents <= 0) return amounts.map(() => 0);
+  const shares = amounts.map((amount) => Math.floor((taxCents * amount) / total));
+  const given = shares.reduce((sum, share) => sum + share, 0);
+  shares[shares.length - 1] += taxCents - given;
+  return shares;
+}
+
+/**
+ * Record a paid dropship session, on every line it paid for. Idempotent:
+ * a repeated webhook for an order that's already past pending changes
+ * nothing and reports firstTime false. (Emails go out once because of
+ * their claim columns in lib/dropship-notifications.ts; a repeat webhook
+ * doesn't retry a failed email, the admin "resend" action does.) A paid
+ * session is recorded even if a late expiry already marked the order
+ * expired, because the money arrived and the buyer must be served or
+ * refunded.
  */
 export async function recordPaidDropshipSession(
   db: D1Like,
@@ -630,35 +993,62 @@ export async function recordPaidDropshipSession(
     typeof session.payment_intent === "string"
       ? session.payment_intent
       : session.payment_intent?.id ?? null;
+  const sessionTax =
+    typeof session.total_details?.amount_tax === "number" ? session.total_details.amount_tax : null;
 
-  const result = await db
-    .prepare(
-      `UPDATE gearswipe_dropship_orders
-          SET status = 'paid', paid_at = ?, updated_at = ?,
-              buyer_email = ?, buyer_name = ?, shipping_json = ?,
-              stripe_payment_intent = ?, livemode = ?,
-              tax_cents = ?, total_cents = ?
-        WHERE id = ? AND status IN ('pending', 'expired')`,
-    )
-    .bind(
-      now,
-      now,
-      session.customer_details?.email ?? session.customer_email ?? null,
-      shipping?.name ?? session.customer_details?.name ?? null,
-      shipping ? JSON.stringify({ name: shipping.name ?? null, address: shipping.address ?? null, phone }) : null,
-      paymentIntent,
-      livemode ? 1 : 0,
-      typeof session.total_details?.amount_tax === "number" ? session.total_details.amount_tax : null,
-      typeof session.amount_total === "number" ? session.amount_total : null,
-      order.id,
-    )
-    .run();
-  const updated = (await getDropshipOrderById(db, order.id)) ?? order;
+  const lines = await getDropshipOrderLines(db, order);
+  const taxShares =
+    sessionTax === null ? lines.map(() => null) : allocateTaxCents(lines.map((line) => line.amount_cents), sessionTax);
+  const single = lines.length === 1;
+
+  let firstTime = false;
+  for (const [index, line] of lines.entries()) {
+    const tax = taxShares[index];
+    // A single item keeps Stripe's own total; a cart line stores its share.
+    const total = single
+      ? typeof session.amount_total === "number"
+        ? session.amount_total
+        : null
+      : tax === null
+        ? null
+        : line.amount_cents + tax;
+    const result = await db
+      .prepare(
+        `UPDATE gearswipe_dropship_orders
+            SET status = 'paid', paid_at = ?, updated_at = ?,
+                buyer_email = ?, buyer_name = ?, shipping_json = ?,
+                stripe_payment_intent = ?, livemode = ?,
+                tax_cents = ?, total_cents = ?
+          WHERE id = ? AND status IN ('pending', 'expired')`,
+      )
+      .bind(
+        now,
+        now,
+        session.customer_details?.email ?? session.customer_email ?? null,
+        shipping?.name ?? session.customer_details?.name ?? null,
+        shipping ? JSON.stringify({ name: shipping.name ?? null, address: shipping.address ?? null, phone }) : null,
+        paymentIntent,
+        livemode ? 1 : 0,
+        tax,
+        total,
+        line.id,
+      )
+      .run();
+    if (line.id === order.id) firstTime = (result.meta?.changes ?? 0) > 0;
+  }
+
+  const updatedLines = await getDropshipOrderLines(db, (await getDropshipOrderById(db, order.id)) ?? order);
+  const lead = updatedLines.find((line) => line.id === order.id) ?? order;
+  const priced = {
+    amount_cents: lines.reduce((sum, line) => sum + line.amount_cents, 0),
+    currency: order.currency,
+  };
   return {
     status: "paid",
-    order: updated,
-    firstTime: (result.meta?.changes ?? 0) > 0,
-    paymentWarning: paymentMismatch(order, session),
+    order: lead,
+    lines: updatedLines,
+    firstTime,
+    paymentWarning: paymentMismatch(priced, session),
   };
 }
 
@@ -709,7 +1099,7 @@ export async function expireDropshipSession(
 ): Promise<DropshipWebhookResult> {
   const order = await resolveDropshipOrder(db, session);
   if (!order) return { status: "order_not_found" };
-  await markPendingExpired(db, order.id, now);
+  await markOrderPendingExpired(db, order, now);
   return { status: "expired", order: (await getDropshipOrderById(db, order.id)) ?? order };
 }
 

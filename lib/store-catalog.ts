@@ -30,6 +30,15 @@ export type StoreProduct = {
   specs?: ReadonlyArray<StoreProductSpec>;
   imageUrl?: string;
   /**
+   * Every photo for this product, lead image first. The shop grid card shows
+   * the first and swaps to the second on hover; the detail-page carousel
+   * (a later cut) reads the same list. Resolve through productImageList —
+   * when this is unset it falls back to the single imageUrl. Multi-photo
+   * population lands with the photos-to-R2 cut, from the staged image
+   * manifest (37 verified photos, 3–5 per SKU).
+   */
+  imageUrls?: ReadonlyArray<string>;
+  /**
    * Purchase URL for an "external" product. Set only when the product is
    * cleared for public sale; a populated field is never sufficient on its
    * own (see the clearance gates documented on previewStoreProducts).
@@ -41,18 +50,6 @@ export type StoreProduct = {
 };
 
 export const storeProducts: StoreProduct[] = [
-  {
-    id: "custom-pc-build",
-    name: "Custom PC Build",
-    category: "Configured systems",
-    priceLabel: "Quote on request",
-    priceCents: null,
-    description:
-      "Choose gaming, CAD, or workstation intent and we’ll turn it into a clean build path with compatibility checks.",
-    actionLabel: "Request a build quote",
-    actionType: "quote",
-    badge: "Build",
-  },
   {
     id: "windows-11-pro-key",
     name: "Windows 11 Pro Key",
@@ -393,11 +390,6 @@ export const storeCollections = [
       "Standard products move through normal add-to-cart checkout with clear pricing and quick delivery.",
   },
   {
-    title: "Configured products",
-    copy:
-      "Custom PC builds and quoted bundles move through inquiry, review, and approval instead of a fake price tag.",
-  },
-  {
     title: "Rights-aware assets",
     copy:
       "Every image, spec sheet, and vendor asset can be tied to provenance, permissions, and expiry.",
@@ -428,6 +420,16 @@ export const storeCategoryOrder = [
 
 export function findStoreProduct(productId: string) {
   return storeProducts.find((product) => product.id === productId) ?? null;
+}
+
+/**
+ * The product's photo list: the explicit imageUrls when set, else the single
+ * imageUrl, else empty. Cards and (later) the detail-page carousel read
+ * photos only through here, so a product's images live in exactly one shape.
+ */
+export function productImageList(product: StoreProduct): ReadonlyArray<string> {
+  if (product.imageUrls && product.imageUrls.length > 0) return product.imageUrls;
+  return product.imageUrl ? [product.imageUrl] : [];
 }
 
 /**

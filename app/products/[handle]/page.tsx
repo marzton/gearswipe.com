@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { ShopFooter, ShopNav } from "../../../components/shop-chrome";
+import { Container } from "../../../components/ui/container";
+import { ImagePlaceholder } from "../../../components/ui/image-placeholder";
+import { Page } from "../../../components/ui/page";
+import { Sections } from "../../../components/ui/sections";
 import { fetchMedusaProducts, medusaPilotConfig, type CatalogProduct } from "../../../lib/medusa-catalog";
 import { SiteHeader } from "../../../components/SiteHeader";
 import { SiteFooter } from "../../../components/SiteFooter";
@@ -9,6 +14,12 @@ export const dynamic = "force-dynamic";
 // This route is for the browse-only pilot, not production search.
 export const metadata = { robots: { index: false, follow: false } };
 
+/**
+ * Medusa pilot product page in the vercel/shop framework composition
+ * (MIT): same detail grid as the storefront product page. Browse-only —
+ * "Catalog preview — not yet for sale", no purchase controls, and
+ * unpublished (draft) products 404 through the adapter.
+ */
 export default async function ProductPage({ params }: { params: Promise<{ handle: string }> }) {
   const { handle } = await params;
   let config: ReturnType<typeof medusaPilotConfig>;
