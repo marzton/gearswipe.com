@@ -11,32 +11,58 @@ const { d1, r2 } = hostingConfig;
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
-const localBindingConfig = {
-  main: "./worker/index.ts",
-  d1_databases: d1
-    ? [
-        {
-          binding: d1,
-          database_name: "site-creator-d1",
-          database_id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
-        },
-      ]
-    : [],
-  r2_buckets: r2
-    ? [
-        {
-          binding: r2,
-          bucket_name: "site-creator-r2",
-        },
-      ]
-    : [],
-  workflows: [
-    { binding: "GS_DISCOVERY", name: "gearswipe-discovery", class_name: "GearSwipeDiscoveryWorkflow" },
-    { binding: "GS_TARGETED_SEARCH", name: "gearswipe-targeted-search", class_name: "GearSwipeTargetedSearchWorkflow" },
-    { binding: "GS_PRODUCT_RESEARCH", name: "gearswipe-product-research", class_name: "GearSwipeProductResearchWorkflow" },
-    { binding: "GS_EDITORIAL", name: "gearswipe-editorial", class_name: "GearSwipeEditorialWorkflow" },
-  ],
-};
+// @cloudflare/vite-plugin 2.x `config` option: a function that receives the
+// parsed `cloudflare.config.ts` and returns the customized config. This
+// carries the local-development bindings that used to be merged over
+// wrangler.toml in the 1.x object form: the site-creator placeholder D1/R2
+// bindings from .openai/hosting.json (when present) and the Workflow
+// bindings for the classes exported from worker/index.ts. The binding
+// objects below mirror what the `bindings` builders in `cf/config` produce.
+const localBindingConfig = (config: {
+  worker: { name: string; env?: Record<string, unknown> };
+}) => ({
+  ...config,
+  worker: {
+    ...config.worker,
+    env: {
+      ...(config.worker.env ?? {}),
+      ...(d1
+        ? {
+            [d1]: {
+              type: "d1",
+              id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
+              name: "site-creator-d1",
+            },
+          }
+        : {}),
+      ...(r2 ? { [r2]: { type: "r2", name: "site-creator-r2" } } : {}),
+      GS_DISCOVERY: {
+        type: "workflow",
+        name: "gearswipe-discovery",
+        worker: config.worker.name,
+        exportName: "GearSwipeDiscoveryWorkflow",
+      },
+      GS_TARGETED_SEARCH: {
+        type: "workflow",
+        name: "gearswipe-targeted-search",
+        worker: config.worker.name,
+        exportName: "GearSwipeTargetedSearchWorkflow",
+      },
+      GS_PRODUCT_RESEARCH: {
+        type: "workflow",
+        name: "gearswipe-product-research",
+        worker: config.worker.name,
+        exportName: "GearSwipeProductResearchWorkflow",
+      },
+      GS_EDITORIAL: {
+        type: "workflow",
+        name: "gearswipe-editorial",
+        worker: config.worker.name,
+        exportName: "GearSwipeEditorialWorkflow",
+      },
+    },
+  },
+});
 
 export default defineConfig(async () => {
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
