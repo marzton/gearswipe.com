@@ -373,6 +373,8 @@ export async function loadInventoryRows(
 export type InventoryActionCode =
   | "listed"
   | "unlisted"
+  | "updated"
+  | "deleted"
   | "needs_review"
   | "approved"
   | "rejected"
@@ -502,4 +504,53 @@ export async function unlistInventoryRecord(
     code: "invalid_transition",
     message: `This item is ${record.state.replace(/_/g, " ")}, not listed.`,
   };
+}
+
+/**
+ * Hard-delete an inventory record (operator action from /admin/products).
+ * Refused while the record has open orders — paid, placed with the
+ * supplier, or a pending checkout inside the reservation window — because
+ * those orders still have to be fulfilled against this record. Diff
+ * proposals for the record go with it (they reference it by foreign key).
+ * Order history itself is never deleted.
+ */
+export async function deleteInventoryRecord(
+  db: D1Like,
+  gsId: string,
+  options: { now: number },
+): Promise<InventoryActionResult> {
+  if (!GS_ID_PATTERN.test(gsId)) {
+    return { ok: false, code: "not_found", message: "Item not found." };
+  }
+  const existing = await db
+    .prepare(`SELECT gs_id FROM inventory_records WHERE gs_id = ?`)
+    .bind(gsId)
+    .first<{ gs_id: string }>();
+  if (!existing) return { ok: false, code: "not_found", message: "Item not found." };
+
+  const pendingCutoff = options.now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+  const open = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM gearswipe_dropship_orders
+        WHERE gs_id = ?
+          AND (status IN ('paid', 'ordered_with_supplier')
+               OR (status = 'pending' AND created_at > ?))`,
+    )
+    .bind(gsId, pendingCutoff)
+    .first<{ n: number }>();
+  const openOrders = Number(open?.n ?? 0);
+  if (openOrders > 0) {
+    return {
+      ok: false,
+      code: "blocked",
+      message: `Can't delete: ${openOrders} open order${openOrders === 1 ? "" : "s"} still need this record. Unlist it instead.`,
+    };
+  }
+
+  await db.prepare(`DELETE FROM inventory_diff_proposals WHERE gs_id = ?`).bind(gsId).run();
+  const result = await db.prepare(`DELETE FROM inventory_records WHERE gs_id = ?`).bind(gsId).run();
+  if ((result.meta?.changes ?? 0) === 0) {
+    return { ok: false, code: "not_found", message: "Item not found." };
+  }
+  return { ok: true, code: "deleted", message: "Deleted. The product and its inventory record are gone." };
 }
