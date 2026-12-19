@@ -32,6 +32,7 @@ const migrations = [
   "0016_dropship_hold_owner.sql",
   "0017_dropship_order_tax.sql",
   "0018_dropship_checkout_groups.sql",
+  "0019_dropship_refund_attempt.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 // 2026-12-15 15:00 Eastern.
@@ -361,13 +362,13 @@ test("resend: status rules per email", async () => {
   };
   for (const [email, allowed, refused] of cases) {
     for (const status of allowed) {
-      const order = insertOrder(sqlite, { status, [columns[email]]: NOW - 5 });
+      const order = insertOrder(sqlite, { status, [columns[email]]: NOW - 5, ...(status === "refunded" ? { refund_started_at: NOW, stripe_refund_id: "re_fixture" } : {}) });
       const result = await prepareResend(db, order.id, { email });
       assert.equal(result.ok, true, `${email} on ${status}`);
       assert.equal(getRow(sqlite, order.id)[columns[email]], null);
     }
     for (const status of refused) {
-      const order = insertOrder(sqlite, { status, [columns[email]]: NOW - 5 });
+      const order = insertOrder(sqlite, { status, [columns[email]]: NOW - 5, ...(status === "refunded" ? { refund_started_at: NOW, stripe_refund_id: "re_fixture" } : {}) });
       const result = await prepareResend(db, order.id, { email });
       assert.equal(result.code, "invalid_transition", `${email} on ${status}`);
       assert.equal(getRow(sqlite, order.id)[columns[email]], NOW - 5, "claim untouched");
@@ -395,7 +396,7 @@ test("resend: a failed email gets a second chance", async () => {
   const s1 = await prepareResend(db, shipped.id, { email: "shipped" });
   assert.equal(await sendBuyerShipped(db, s1.order, send, { ...SITE, now: NOW }), "sent");
 
-  const refunded = insertOrder(sqlite, { status: "refunded" });
+  const refunded = insertOrder(sqlite, { status: "refunded", refund_started_at: NOW, stripe_refund_id: "re_fixture" });
   const r1 = await prepareResend(db, refunded.id, { email: "cancelled" });
   assert.equal(
     await sendBuyerCancelled(db, r1.order, send, { refunded: r1.order.status === "refunded", ...SITE, now: NOW }),
@@ -517,4 +518,11 @@ test("a dispute on a cart payment marks every line it paid for, and alerts once"
   assert.equal(getRow(sqlite, a.id).stripe_dispute_id, "dp_test_1");
   assert.equal(getRow(sqlite, b.id).stripe_dispute_id, "dp_test_1");
   assert.equal(mail.calls.length, 1);
+});
+
+test("resend: a legacy unverified refund cannot send completion mail", async () => {
+  const { sqlite, db } = createDb();
+  const legacy = insertOrder(sqlite, { status: "refunded", stripe_refund_id: "re_legacy", buyer_cancelled_notified_at: NOW });
+  assert.equal((await prepareResend(db, legacy.id, { email: "cancelled" })).code, "refund_unconfirmed");
+  assert.equal(getRow(sqlite, legacy.id).buyer_cancelled_notified_at, NOW);
 });

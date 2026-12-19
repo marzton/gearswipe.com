@@ -89,6 +89,8 @@ test("checkout session params use the catalog priceCents and order metadata", ()
   assert.equal(params.line_items[0].price_data.currency, "usd");
   assert.equal(params.metadata.gearswipe_order_id, "order-1");
   assert.equal(params.metadata.gearswipe_product_id, WIN);
+  // Card statements read "GOLDSHORE* GEARSWIPE" with the shared account prefix.
+  assert.equal(params.payment_intent_data.statement_descriptor_suffix, "GEARSWIPE");
   assert.match(params.success_url, /\{CHECKOUT_SESSION_ID\}$/);
   assert.ok(params.success_url.startsWith("https://gearswipe.example/store/checkout/success"));
 

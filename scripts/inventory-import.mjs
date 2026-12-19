@@ -37,6 +37,7 @@ import {
   parsePetraFeed,
 } from "../lib/inventory/petra.ts";
 import { createLocalInventoryDb } from "../lib/inventory/store.ts";
+import { FUTURE_STAMP_TOLERANCE_MS, generatedStampToEpochMs } from "../lib/inventory/petra-stock-refresh.ts";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -70,6 +71,19 @@ try {
     // The Petra dealer feed is Windows-1252 encoded.
     const text = new TextDecoder("windows-1252").decode(readFileSync(file));
     const feed = parsePetraFeed(text, feedRef);
+    // The stock check time is when Petra made the file, not when it is
+    // imported, so an import can never extend checkout past the file's own
+    // 7-day window. Retrieval and audit times stay the real clock.
+    const stampMs = generatedStampToEpochMs(feed.generatedStamp);
+    // An undated file can't be trusted to date stock: require the stamp,
+    // or an explicit --now from the operator for when Petra made it.
+    if (!stampMs && !args.now) {
+      throw new Error("The file has no readable 'Generated' stamp; pass --now <epoch-ms> for when Petra made it.");
+    }
+    const checkedAt = stampMs ?? now;
+    if (checkedAt > Date.now() + FUTURE_STAMP_TOLERANCE_MS) {
+      throw new Error(`Refusing: the file's stock check time ${new Date(checkedAt).toISOString()} is in the future.`);
+    }
     const run = await importFeed(store, {
       sourceProvider: PETRA_PROVIDER,
       sourceRef: feedRef,
@@ -78,6 +92,7 @@ try {
       normalizationVersion: PETRA_NORMALIZATION_VERSION,
       confidence: PETRA_CONFIDENCE,
       now,
+      checkedAt,
     });
     console.log(JSON.stringify({ feedGeneratedStamp: feed.generatedStamp, run }, null, 2));
   } else if (command === "approve") {
