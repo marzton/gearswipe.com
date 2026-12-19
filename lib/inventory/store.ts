@@ -26,6 +26,8 @@ export interface InventoryStore {
   getRun(runId: string): Promise<ImportRun | null>;
   addProposal(proposal: DiffProposal): Promise<void>;
   listProposals(gsId?: string): Promise<DiffProposal[]>;
+  /** Feed time of the newest completed run for a provider (its start for older runs). */
+  newestCompletedSourceTime(sourceProvider: string): Promise<number | null>;
 }
 
 /**
@@ -218,6 +220,24 @@ export function createInventoryStore(db: AnySqliteDb): InventoryStore {
     async addProposal(proposal) {
       const { changes, ...rest } = proposal;
       await db.insert(inventoryDiffProposals).values({ ...rest, changesJson: JSON.stringify(changes) });
+    },
+    async newestCompletedSourceTime(sourceProvider) {
+      const rows = (await db
+        .select()
+        .from(inventoryImportRuns)
+        .where(and(eq(inventoryImportRuns.sourceProvider, sourceProvider), eq(inventoryImportRuns.status, "completed")))) as RunRow[];
+      let newest: number | null = null;
+      for (const row of rows) {
+        let at = row.startedAt;
+        try {
+          const seen = (JSON.parse(row.detailJson || "{}") as { sourceCheckedAt?: unknown }).sourceCheckedAt;
+          if (typeof seen === "number" && Number.isFinite(seen)) at = seen;
+        } catch {
+          // A run with unreadable detail is dated by its start.
+        }
+        if (newest === null || at > newest) newest = at;
+      }
+      return newest;
     },
     async listProposals(gsId) {
       const query = db.select().from(inventoryDiffProposals);

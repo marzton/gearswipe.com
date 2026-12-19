@@ -134,7 +134,13 @@ export default async function AdminOrdersPage({
         <p className="mt-6 border border-[#deded7] bg-[#fafaf8] p-4 text-sm">No orders{status ? ` with status ${status.replace(/_/g, " ")}` : ""}.</p>
       ) : (
         <ul className="mt-6 space-y-4">
-          {orders.map((order) => {
+          {orders.map((order, _index, all) => {
+            // Lines of a cart paid in one Stripe payment share checkout_id;
+            // the buyer knows the order by its lead line's number.
+            const cartLines = order.checkout_id
+              ? all.filter((other) => other.checkout_id === order.checkout_id)
+              : [];
+            const cartLead = cartLines.find((line) => line.stripe_session_id) ?? null;
             const carrier = order.tracking_carrier ? normalizeCarrier(order.tracking_carrier) : null;
             const trackingUrl =
               carrier && order.tracking_ref ? trackingUrlFor(carrier, order.tracking_ref) : null;
@@ -147,6 +153,13 @@ export default async function AdminOrdersPage({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-lg font-semibold">{label}</span>
+                    {order.checkout_id ? (
+                      <span className="border border-[#deded7] px-2 py-0.5 text-[11px] uppercase tracking-[0.2em] text-[#5f5f59]">
+                        {cartLead && cartLead.id !== order.id
+                          ? `Item of cart order ${orderNumber(cartLead)}`
+                          : `Cart order · ${cartLines.length} item${cartLines.length === 1 ? "" : "s"} listed`}
+                      </span>
+                    ) : null}
                     <span
                       className={`border px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] ${STATUS_STYLES[order.status] ?? "border-[#deded7]"}`}
                     >
@@ -300,10 +313,13 @@ export default async function AdminOrdersPage({
                   orderId={order.id}
                   orderLabel={label}
                   status={order.status}
+                  refundHold={(order.status === "paid" || order.status === "ordered_with_supplier") && (order.refund_started_at != null || Boolean(order.stripe_refund_id))}
+                  refundRecorded={Boolean(order.stripe_refund_id)}
                   currentCarrier={carrier}
                   currentCarrierLabel={order.tracking_carrier_label}
                   currentTracking={order.tracking_ref}
                   promisedShipDate={order.promised_ship_date}
+                  inCartOrder={Boolean(order.checkout_id)}
                 />
               </li>
             );

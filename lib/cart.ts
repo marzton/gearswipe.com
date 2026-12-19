@@ -5,6 +5,15 @@ export const CART_STORAGE_KEY = "gearswipe-cart-v1";
 export type CartEntry = {
   productId: string;
   quantity: number;
+  /**
+   * "dropship" marks a listed supplier item (an inventory gs_id, not a
+   * static catalog product). Its name and price are a display snapshot
+   * taken when it was added; checkout always re-reads both from the
+   * database, so a stale snapshot can never change what is charged.
+   */
+  kind?: "dropship";
+  name?: string;
+  priceSnapshotCents?: number;
 };
 
 export type CartLine = CartEntry & {
@@ -14,7 +23,7 @@ export type CartLine = CartEntry & {
   priceCents: number | null;
   description: string;
   lineTotalCents: number | null;
-  actionType: "buy" | "quote";
+  actionType: "buy" | "quote" | "dropship";
 };
 
 export type CartSummary = {
@@ -22,6 +31,7 @@ export type CartSummary = {
   itemCount: number;
   fixedLineCount: number;
   quoteLineCount: number;
+  dropshipLineCount: number;
   lines: CartLine[];
 };
 
@@ -40,10 +50,21 @@ export function readCart(): CartEntry[] {
     if (!Array.isArray(parsed)) return [];
 
     return parsed
-      .map((item) => ({
-        productId: String(item.productId || ""),
-        quantity: normalizeQuantity(Number(item.quantity)),
-      }))
+      .map((item): CartEntry => {
+        const productId = String(item.productId || "");
+        if (item.kind === "dropship") {
+          const priceCents = Number(item.priceSnapshotCents);
+          return {
+            productId,
+            // One unit per supplier item: each checkout reserves one unit.
+            quantity: 1,
+            kind: "dropship",
+            name: typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 200) : productId,
+            priceSnapshotCents: Number.isInteger(priceCents) && priceCents > 0 ? priceCents : undefined,
+          };
+        }
+        return { productId, quantity: normalizeQuantity(Number(item.quantity)) };
+      })
       .filter((item) => item.productId);
   } catch {
     return [];
@@ -76,11 +97,38 @@ export function addToCart(productId: string, quantity = 1) {
   writeCart([...current, { productId, quantity: nextQuantity }]);
 }
 
+/**
+ * Add a listed supplier (dropship) item to the cart, one unit. Returns
+ * "already" when it is in the cart, so the page can say so instead of
+ * adding a second unit.
+ */
+export function addDropshipToCart(item: {
+  productId: string;
+  name: string;
+  priceCents: number;
+}): "added" | "already" {
+  const current = readCart();
+  if (current.some((entry) => entry.productId === item.productId)) return "already";
+  writeCart([
+    ...current,
+    {
+      productId: item.productId,
+      quantity: 1,
+      kind: "dropship",
+      name: item.name,
+      priceSnapshotCents: item.priceCents,
+    },
+  ]);
+  return "added";
+}
+
 export function setCartQuantity(productId: string, quantity: number) {
   const current = readCart();
   const normalized = normalizeQuantity(quantity);
   const next = current
-    .map((item) => (item.productId === productId ? { ...item, quantity: normalized } : item))
+    .map((item) =>
+      item.productId === productId && item.kind !== "dropship" ? { ...item, quantity: normalized } : item,
+    )
     .filter(Boolean);
 
   writeCart(next);
@@ -101,6 +149,20 @@ export function getCartCount(entries: CartEntry[] = readCart()) {
 export function summarizeCart(entries: CartEntry[]): CartSummary {
   const lines = entries
     .map((entry) => {
+      if (entry.kind === "dropship") {
+        const priceCents = typeof entry.priceSnapshotCents === "number" ? entry.priceSnapshotCents : null;
+        return {
+          productId: entry.productId,
+          quantity: 1,
+          name: entry.name ?? entry.productId,
+          category: "Gear",
+          priceLabel: priceCents === null ? "Price at checkout" : formatMoney(priceCents),
+          priceCents,
+          description: "",
+          lineTotalCents: priceCents,
+          actionType: "dropship",
+        } satisfies CartLine;
+      }
       const product = findStoreProduct(entry.productId);
       if (!product) return null;
       // External-purchase products never appear as cart lines, even if a
@@ -130,6 +192,7 @@ export function summarizeCart(entries: CartEntry[]): CartSummary {
     itemCount: lines.reduce((sum, item) => sum + item.quantity, 0),
     fixedLineCount: lines.filter((item) => item.priceCents !== null).length,
     quoteLineCount: lines.filter((item) => item.actionType === "quote").length,
+    dropshipLineCount: lines.filter((item) => item.actionType === "dropship").length,
     subtotalCents: lines.reduce((sum, item) => sum + (item.lineTotalCents ?? 0), 0),
   };
 }

@@ -19,7 +19,12 @@ import test from "node:test";
  */
 
 async function loadWorker() {
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  // @cloudflare/vite-plugin 2.x emits the built Worker bundle in its Build
+  // Output directory instead of dist/server (the 1.x location).
+  const workerUrl = new URL(
+    "../.cloudflare/output/v1/workers/default/bundle/index.js",
+    import.meta.url,
+  );
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
   return worker;
