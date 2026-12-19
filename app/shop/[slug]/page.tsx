@@ -169,7 +169,7 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
                   )
                 ) : product.actionType === "quote" ? (
                   <Link
-                    href="/shop#contact"
+                    href="/contact"
                     className="border border-[#111111] px-4 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
                   >
                     {product.actionLabel}

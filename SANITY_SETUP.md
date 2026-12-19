@@ -408,6 +408,11 @@ NEXTAUTH_SECRET=your-secret-key
 NEXTAUTH_URL=https://gearswipe.com
 ```
 
+> **Production note:** `.env.local` is for local development only. The
+> deployed Worker reads the production email settings (`EMAIL_FROM` and
+> `RESEND_API_KEY`) from the Cloudflare dashboard — Workers & Pages → gearswipe → Settings → Variables and Secrets. Do **not** add those variables to
+> `wrangler.toml`: it deliberately has no `[vars]` block. See DEPLOYMENT.md § Dashboard Configuration.
+
 ## Step 8: Next.js Pages Integration
 
 Create `app/[slug]/page.tsx`:

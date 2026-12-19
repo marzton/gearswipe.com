@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 
 import type { D1Like } from "./license-pool.ts";
+import { GEARSWIPE_STATEMENT_DESCRIPTOR_SUFFIX } from "./statement-descriptor.ts";
 import type { StripeClientLike } from "./stripe-checkout.ts";
 
 /**
@@ -395,7 +396,9 @@ function dropshipSessionBase(input: {
     shipping_address_collection: { allowed_countries: ["US"] },
     phone_number_collection: { enabled: true },
     metadata,
-    payment_intent_data: { metadata },
+    // Card statements read "GOLDSHORE* GEARSWIPE": shared account prefix
+    // from the Stripe Dashboard plus this GearSwipe suffix.
+    payment_intent_data: { metadata, statement_descriptor_suffix: GEARSWIPE_STATEMENT_DESCRIPTOR_SUFFIX },
     success_url: `${origin}/shop/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: input.cancelUrl,
   };

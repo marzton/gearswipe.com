@@ -106,7 +106,7 @@ export function listedRowToStoreProduct(
     actionType: sellsHere ? "dropship" : "external",
     badge: "Dropship",
     ...(externalPurchaseUrl ? { externalPurchaseUrl } : {}),
-    ...(imageUrl ? { imageUrl } : {}),
+    ...(imageUrl ? { imageUrl, imageUrls: [imageUrl] } : {}),
   };
 }
 
