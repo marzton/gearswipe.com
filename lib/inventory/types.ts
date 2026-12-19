@@ -29,6 +29,8 @@ export const CHECK_FLAGS = {
   UPC_INVALID_FORMAT: "upc_invalid_format",
   /** The same UPC appears on more than one record; flagged for an operator merge decision. */
   DUPLICATE_UPC: "duplicate_upc",
+  /** The feed's quantity wasn't a whole number; stored as 0 and flagged, never treated as a real stock reading. */
+  QTY_UNREADABLE: "qty_unreadable",
 } as const;
 export type CheckFlag = (typeof CHECK_FLAGS)[keyof typeof CHECK_FLAGS];
 
