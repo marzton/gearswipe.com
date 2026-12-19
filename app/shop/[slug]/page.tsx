@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
 import { StickyBuyBar } from "../../../components/sticky-buy-bar";
@@ -7,6 +8,7 @@ import { DropshipCartProvider } from "../../../components/use-dropship-checkout"
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
 import { resolveOfferAvailability } from "../../../lib/product-offer-availability";
+import { isPubliclyVisible } from "../../../lib/key-product-visibility";
 import { findShopProduct } from "../../../lib/shop-catalog";
 import { storeProducts } from "../../../lib/store-catalog";
 import {
@@ -64,6 +66,9 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
   const product = await findShopProduct(db, slug);
   if (!product) notFound();
   const offerAvailability = await resolveOfferAvailability(db, product);
+  // License-key products stay hidden until a key can be delivered, the same
+  // rule /shop applies to their cards (lib/key-product-visibility.ts).
+  if (!isPubliclyVisible(product, offerAvailability)) notFound();
 
   const related = storeProducts
     .filter((candidate) => candidate.id !== product.id)

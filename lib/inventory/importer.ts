@@ -74,6 +74,12 @@ export interface ImportFeedOptions {
   confidence: string;
   /** Injected clock (epoch ms) so imports are deterministic in tests. */
   now: number;
+  /**
+   * When the source data was true (e.g. a feed's own generation time). Used
+   * only for `availabilityCheckedAt`; retrieval and audit times stay `now`.
+   * Defaults to `now`.
+   */
+  checkedAt?: number;
 }
 
 function mechanicalFlagsForRow(
@@ -115,6 +121,17 @@ function pendingProposalKey(gsId: string, changes: FieldChange[]): string {
 
 export async function importFeed(store: InventoryStore, options: ImportFeedOptions): Promise<ImportRun> {
   const { sourceProvider, sourceRef, rows, now } = options;
+  const checkedAt = options.checkedAt ?? now;
+  // A newer file (full import or stock refresh) was already applied. Anything
+  // it found, such as a parked cost rise or a row gone missing, is newer than
+  // this file, so this file must not renew stock checks or clear markers.
+  const newest = await store.newestCompletedSourceTime(sourceProvider);
+  if (newest !== null && newest > checkedAt) {
+    throw new Error(
+      `A newer ${sourceProvider} file (${new Date(newest).toISOString()}) was already applied; ` +
+        `this one is from ${new Date(checkedAt).toISOString()}, so nothing was imported.`,
+    );
+  }
   const runId = `run_${globalThis.crypto.randomUUID()}`;
   const run: ImportRun = {
     id: runId,
@@ -136,6 +153,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
 
   const flagCounts: Record<string, number> = {};
   const skipped: string[] = [];
+  let olderThanStored = 0;
   const seenSourceIds = new Set<string>();
   let duplicateRowsInFeed = 0;
   let proposalsDeduped = 0;
@@ -226,7 +244,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
           currency: row.currency,
           qtyOnHand: row.qtyOnHand,
           poEtaDate: row.poEtaDate,
-          availabilityCheckedAt: now,
+          availabilityCheckedAt: checkedAt,
           dropshipEligible: "unknown",
           eligibilityNote: null,
           eligibilityConfirmedAt: null,
@@ -251,7 +269,28 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         continue;
       }
 
+      // A newer file already found this row missing from Petra's list. This
+      // older file can't re-date its stock check or change it.
+      if (existing.sourceMissingSince != null && existing.sourceMissingSince >= checkedAt) {
+        run.rowsSkipped += 1;
+        skipped.push(row.sourceEvidenceRef);
+        olderThanStored += 1;
+        continue;
+      }
       const changes = diffRecord(existing, row);
+      // A file older than the stored stock check can't change the record: its
+      // values would sit under the newer check time and pass checkout as
+      // fresh. Nor is it filed for review, since it is already superseded.
+      if (
+        changes.length > 0 &&
+        existing.availabilityCheckedAt != null &&
+        existing.availabilityCheckedAt > checkedAt
+      ) {
+        run.rowsSkipped += 1;
+        skipped.push(row.sourceEvidenceRef);
+        olderThanStored += 1;
+        continue;
+      }
       // Retrieval-metadata refresh: the one change an import may always make.
       const patch: Partial<InventoryRecord> = {
         sourcePayloadHash: row.sourcePayloadHash,
@@ -260,10 +299,18 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         normalizationVersion: options.normalizationVersion,
         checkFlags: flags,
       };
-      if (existing.sourceMissingSince !== null) patch.sourceMissingSince = null;
+      // Only a file newer than the one that marked the row missing may clear
+      // the marker; an older file must not revive a row a newer file dropped.
+      if (existing.sourceMissingSince !== null && existing.sourceMissingSince < checkedAt) {
+        patch.sourceMissingSince = null;
+      }
 
       if (changes.length === 0) {
-        patch.availabilityCheckedAt = now;
+        // Never move a stock check backwards: an older file can't undo a
+        // newer check (the stock refresh keeps the same ordering).
+        if (existing.availabilityCheckedAt == null || existing.availabilityCheckedAt < checkedAt) {
+          patch.availabilityCheckedAt = checkedAt;
+        }
         await store.updateRecord(existing.gsId, patch);
         run.rowsUnchanged += 1;
         continue;
@@ -274,7 +321,11 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
         for (const change of changes) {
           (patch as Record<string, unknown>)[change.field] = change.to;
         }
-        patch.availabilityCheckedAt = now;
+        // Never move a stock check backwards: an older file can't undo a
+        // newer check (the stock refresh keeps the same ordering).
+        if (existing.availabilityCheckedAt == null || existing.availabilityCheckedAt < checkedAt) {
+          patch.availabilityCheckedAt = checkedAt;
+        }
         await store.updateRecord(existing.gsId, patch);
       } else {
         // Operator-acted record: file the change as a pending proposal and
@@ -312,15 +363,24 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
 
     // Rows that disappeared from the feed: flag, never a state change.
     for (const record of knownRecords) {
-      if (!seenSourceIds.has(record.sourceId) && record.sourceMissingSince === null) {
-        await store.updateRecord(record.gsId, { sourceMissingSince: now });
+      // The marker carries the file's own time, so it orders against later
+      // files the same way stock checks do. An older file can't mark a row
+      // missing that a newer file already saw.
+      if (
+        !seenSourceIds.has(record.sourceId) &&
+        record.sourceMissingSince === null &&
+        (record.availabilityCheckedAt == null || record.availabilityCheckedAt < checkedAt)
+      ) {
+        await store.updateRecord(record.gsId, { sourceMissingSince: checkedAt });
         run.rowsMissing += 1;
       }
     }
 
     run.status = "completed";
     run.finishedAt = now;
-    run.detail = { flagCounts, skipped, duplicateRowsInFeed, proposalsDeduped };
+    // sourceCheckedAt: when the feed's data was true. The stock refresh
+    // compares pending proposals by this, not by when the import ran.
+    run.detail = { flagCounts, skipped, duplicateRowsInFeed, proposalsDeduped, olderThanStored, sourceCheckedAt: checkedAt };
     await store.finishRun(runId, run);
   } catch (error) {
     // Never strand a run at "running": record it failed — with the
@@ -335,6 +395,7 @@ export async function importFeed(store: InventoryStore, options: ImportFeedOptio
       skipped,
       duplicateRowsInFeed,
       proposalsDeduped,
+      sourceCheckedAt: checkedAt,
       error: error instanceof Error ? error.message : String(error),
     };
     try {
