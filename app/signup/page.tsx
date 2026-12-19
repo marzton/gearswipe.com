@@ -1,9 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { ShopFooter, ShopNav } from "../../components/shop-chrome";
 import { TurnstileField } from "../../components/turnstile-field";
+import { Button } from "../../components/ui/button";
+import { Container } from "../../components/ui/container";
+import { Input } from "../../components/ui/input";
+import { Label } from "../../components/ui/label";
+import { Page } from "../../components/ui/page";
+import { Sections } from "../../components/ui/sections";
 
+/**
+ * Signup page restyled on the vercel/shop framework (MIT): shop chrome,
+ * layout primitives, and ui form primitives. Signup flow is unchanged.
+ */
 export default function SignupPage() {
   const [stage, setStage] = useState<"form" | "code">("form");
   const [message, setMessage] = useState("Join with email to get 100 points.");
@@ -70,111 +80,100 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#fbfbf8] text-[#111111]">
-      <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
-        <header className="flex items-center justify-between border-b border-[#deded7] py-4">
-          <Link href="/" className="text-sm uppercase tracking-[0.42em] text-[#7a7a74]">
-            Gearswipe
-          </Link>
-          <Link href="/rewards" className="border border-[#deded7] px-3 py-2 text-sm">
-            Rewards
-          </Link>
-        </header>
+    <div className="flex min-h-dvh flex-col">
+      <ShopNav />
+      <main className="flex flex-1 flex-col min-w-0">
+        <Page>
+          <Container>
+            <Sections>
+              <div className="grid gap-10 lg:grid-cols-10 lg:items-start lg:gap-5">
+                <div className="grid gap-4 lg:col-span-6">
+                  <h1 className="text-4xl sm:text-5xl">Create a clean rewards account.</h1>
+                  <p className="max-w-2xl text-base text-muted-foreground">
+                    Use one simple sign-up to unlock points, checkout updates, and account
+                    access later.
+                  </p>
+                  <p className="rounded-lg border border-border px-4 py-3 text-sm text-muted-foreground" role="status">
+                    {message}
+                  </p>
+                </div>
 
-        <section className="grid gap-6 py-10 lg:grid-cols-[0.95fr_1.05fr]">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.42em] text-[#7a7a74]">Sign up</p>
-            <h1 className="mt-3 text-5xl font-semibold tracking-[-0.06em]">
-              Create a clean rewards account.
-            </h1>
-            <p className="mt-4 text-base leading-8 text-[#5f5f59]">
-              Use one simple sign-up to unlock points, checkout updates, and account
-              access later.
-            </p>
-            <p className="mt-6 border border-[#deded7] bg-white px-4 py-3 text-sm text-[#5f5f59]">
-              {message}
-            </p>
-          </div>
-
-          {stage === "form" ? (
-            <form onSubmit={submitDetails} className="border border-[#deded7] bg-white p-5 sm:p-6">
-              <label className="grid gap-2">
-                <span className="text-sm text-[#44443f]">Name</span>
-                <input
-                  name="name"
-                  required
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
-                  placeholder="Your name"
-                />
-              </label>
-              <label className="mt-4 grid gap-2">
-                <span className="text-sm text-[#44443f]">Email</span>
-                <input
-                  name="email"
-                  type="email"
-                  required
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
-                  placeholder="you@example.com"
-                />
-              </label>
-              <label className="mt-4 grid gap-2">
-                <span className="text-sm text-[#44443f]">Primary interest</span>
-                <input
-                  name="interest"
-                  className="border border-[#dcdcd6] px-3 py-3 text-[15px] outline-none transition focus:border-[#111111]"
-                  placeholder="Builds, keys, security, parts..."
-                />
-              </label>
-              <TurnstileField action="signup" />
-              <button
-                type="submit"
-                disabled={loading}
-                className="mt-5 border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-70"
-              >
-                {loading ? "Sending code..." : "Send verification code"}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={submitCode} className="border border-[#deded7] bg-white p-5 sm:p-6">
-              <p className="text-sm text-[#5f5f59]">
-                We sent a 6-digit code to <strong>{pendingEmail}</strong>.
-              </p>
-              <label className="mt-4 grid gap-2">
-                <span className="text-sm text-[#44443f]">Verification code</span>
-                <input
-                  name="code"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  required
-                  value={code}
-                  onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                  className="border border-[#dcdcd6] px-3 py-3 text-center text-[20px] tracking-[0.5em] outline-none transition focus:border-[#111111]"
-                  placeholder="000000"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={loading || code.length !== 6}
-                className="mt-5 border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-70"
-              >
-                {loading ? "Verifying..." : "Verify and join"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setStage("form");
-                  setCode("");
-                  setMessage("Join with email to get 100 points.");
-                }}
-                className="mt-3 w-full border border-[#deded7] px-4 py-3 text-sm text-[#5f5f59] transition hover:border-[#111111] hover:text-[#111111]"
-              >
-                Use a different email
-              </button>
-            </form>
-          )}
-        </section>
-      </div>
-    </main>
+                <div className="lg:col-span-4">
+                  {stage === "form" ? (
+                    <form onSubmit={submitDetails} className="grid gap-5 rounded-lg bg-accent p-5 sm:p-6">
+                      <div className="grid gap-2.5">
+                        <Label htmlFor="signup-name">Name</Label>
+                        <Input id="signup-name" name="name" required placeholder="Your name" className="bg-background" />
+                      </div>
+                      <div className="grid gap-2.5">
+                        <Label htmlFor="signup-email">Email</Label>
+                        <Input
+                          id="signup-email"
+                          name="email"
+                          type="email"
+                          required
+                          placeholder="you@example.com"
+                          className="bg-background"
+                        />
+                      </div>
+                      <div className="grid gap-2.5">
+                        <Label htmlFor="signup-interest">Primary interest</Label>
+                        <Input
+                          id="signup-interest"
+                          name="interest"
+                          placeholder="Builds, keys, security, parts..."
+                          className="bg-background"
+                        />
+                      </div>
+                      <TurnstileField action="signup" />
+                      <Button type="submit" size="lg" disabled={loading}>
+                        {loading ? "Sending code..." : "Send verification code"}
+                      </Button>
+                    </form>
+                  ) : (
+                    <form onSubmit={submitCode} className="grid gap-5 rounded-lg bg-accent p-5 sm:p-6">
+                      <p className="text-sm text-muted-foreground">
+                        We sent a 6-digit code to <strong className="text-foreground">{pendingEmail}</strong>.
+                      </p>
+                      <div className="grid gap-2.5">
+                        <Label htmlFor="signup-code">Verification code</Label>
+                        <Input
+                          id="signup-code"
+                          name="code"
+                          inputMode="numeric"
+                          pattern="\d{6}"
+                          maxLength={6}
+                          required
+                          value={code}
+                          onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                          className="bg-background text-center font-mono text-xl tracking-[0.5em]"
+                          placeholder="000000"
+                        />
+                      </div>
+                      <Button type="submit" size="lg" disabled={loading || code.length !== 6}>
+                        {loading ? "Verifying..." : "Verify and join"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        onClick={() => {
+                          setStage("form");
+                          setCode("");
+                          setMessage("Join with email to get 100 points.");
+                        }}
+                      >
+                        Use a different email
+                      </Button>
+                    </form>
+                  )}
+                </div>
+              </div>
+            </Sections>
+          </Container>
+        </Page>
+      </main>
+      <ShopFooter />
+    </div>
   );
 }

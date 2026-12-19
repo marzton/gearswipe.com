@@ -1,5 +1,5 @@
 import { getRuntimeEnv } from "@/db";
-import { getDropshipOrderBySessionId } from "@/lib/dropship-checkout";
+import { getDropshipOrderBySessionId, getDropshipOrderLines } from "@/lib/dropship-checkout";
 import { carrierLabelFor, normalizeCarrier, orderNumber, trackingUrlFor } from "@/lib/dropship-notifications";
 import {
   getLicenseKeyById,
@@ -41,6 +41,7 @@ export async function GET(request: Request) {
         })
       | null;
     if (dropship) {
+      const lines = await getDropshipOrderLines(db, dropship).catch(() => [dropship]);
       const carrier = dropship.tracking_carrier ? normalizeCarrier(dropship.tracking_carrier) : null;
       return Response.json({
         ok: true,
@@ -59,8 +60,14 @@ export async function GET(request: Request) {
                 }
               : null,
           productId: dropship.gs_id,
-          productName: dropship.product_name,
-          amountCents: dropship.amount_cents,
+          productName:
+            lines.length > 1 ? `${lines.length} items` : dropship.product_name,
+          amountCents: lines.reduce((sum, line) => sum + line.amount_cents, 0),
+          items: lines.map((line) => ({
+            productId: line.gs_id,
+            productName: line.product_name,
+            amountCents: line.amount_cents,
+          })),
           status: dropship.status,
           licenseKey: null,
         },

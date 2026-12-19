@@ -1,6 +1,6 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { ContactForm } from "../../components/mail-forms";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
 import { getRuntimeEnv } from "../../db";
 import type { D1Like } from "../../lib/license-pool";
@@ -11,6 +11,13 @@ import { SiteFooter } from "../../components/SiteFooter";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Shop surfaces rebuilt on the vercel/shop framework (MIT): the sticky
+ * Nav, Page/Container/Sections layout primitives, the ProductsGrid and
+ * ProductCard structure, and the framework footer. Catalog data and the
+ * Medusa preview gate are unchanged; the catalog itself now renders in the
+ * Gemini Clean Catalog layout, and the contact form lives on /contact.
+ */
 export default async function ShopPage({ searchParams }: {
   searchParams: Promise<{ page?: string | string[] }>;
 }) {
@@ -68,18 +75,17 @@ export default async function ShopPage({ searchParams }: {
             workflow instead of pretending to have a static price.
           </p>
         </section>
-
-        <StorefrontCatalog
-          eyebrow="Store inventory"
-          title="Shop by category."
-          description="Pick fixed-price items, keep custom builds in the quote lane, and move straight to checkout when you’re ready."
-          products={products}
-        />
-
-        <section id="contact" className="border-t border-gs-hairline py-8">
-          <ContactForm />
-        </section>
       </div>
+
+      {/* Full-bleed Clean Catalog band (Gemini transplant): the grid runs the
+          width of the page under a horizontal category bar. The contact form
+          lives on /contact now, not on the shop page. */}
+      <StorefrontCatalog
+        eyebrow="Store inventory"
+        title="Shop by category."
+        description="Pick fixed-price items, keep custom builds in the quote lane, and move straight to checkout when you’re ready."
+        products={products}
+      />
       <SiteFooter />
     </main>
   );

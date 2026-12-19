@@ -49,6 +49,7 @@ export type DropshipOrderAdminRow = DropshipOrderRow & {
   shipped_at: number | null;
   cancelled_at: number | null;
   stripe_refund_id: string | null;
+  refund_started_at: number | null;
   operator_notified_at: number | null;
   buyer_confirmed_at: number | null;
   buyer_shipped_notified_at: number | null;
@@ -63,19 +64,20 @@ export type DropshipOrderAdminRow = DropshipOrderRow & {
   dispute_closed_alerted_at: number | null;
 };
 
-export type DropshipAdminFailureCode = "not_found" | "invalid_transition" | "invalid_input";
+export type DropshipAdminFailureCode = "not_found" | "invalid_transition" | "invalid_input" | "refund_pending" | "refund_unconfirmed";
 
 export type DropshipAdminResult =
   | { ok: true; order: DropshipOrderAdminRow }
   | { ok: false; code: DropshipAdminFailureCode; message: string };
 
-/** StripeClientLike plus the one call cancellation needs. */
+/** The write is idempotent; subsequent checks read the persisted refund. */
 export type StripeRefundClient = StripeClientLike & {
   refunds: {
     create(
-      params: { payment_intent: string; metadata?: Record<string, string> },
+      params: { payment_intent: string; amount?: number; metadata?: Record<string, string> },
       options?: { idempotencyKey?: string },
     ): Promise<{ id: string; status?: string | null }>;
+    retrieve(id: string): Promise<{ id: string; status?: string | null }>;
   };
 };
 
@@ -124,6 +126,9 @@ export async function getDropshipOrderForAdmin(
 async function explainNoChange(db: D1Like, id: string): Promise<DropshipAdminResult> {
   const order = await getOrder(db, id);
   if (!order) return fail("not_found", "Order not found.");
+  if ((order.refund_started_at != null || order.stripe_refund_id !== null) && order.status !== "refunded") {
+    return fail("refund_unconfirmed", "Refund review is open. Check Stripe before taking any other order action.");
+  }
   return fail("invalid_transition", `This order is ${order.status.replace(/_/g, " ")} and can't take that step.`);
 }
 
@@ -177,7 +182,7 @@ export async function markOrderedWithSupplier(
       `UPDATE gearswipe_dropship_orders
           SET status = 'ordered_with_supplier', supplier_order_ref = ?,
               ordered_at = ?, updated_at = ?
-        WHERE id = ? AND status = 'paid'`,
+        WHERE id = ? AND status = 'paid' AND refund_started_at IS NULL AND stripe_refund_id IS NULL`,
     )
     .bind(ref, now, now, id)
     .run();
@@ -227,7 +232,7 @@ export async function markShipped(
                 ELSE buyer_shipped_notified_at END,
               status = 'shipped', tracking_carrier = ?, tracking_ref = ?, tracking_carrier_label = ?,
               shipped_at = COALESCE(shipped_at, ?), updated_at = ?
-        WHERE id = ? AND status IN (${placeholders(SHIPPABLE_FROM)})`,
+        WHERE id = ? AND status IN (${placeholders(SHIPPABLE_FROM)}) AND refund_started_at IS NULL AND stripe_refund_id IS NULL`,
     )
     .bind(carrier, tracking, label, carrier, tracking, label, now, now, id, ...SHIPPABLE_FROM)
     .run();
@@ -285,7 +290,7 @@ export async function recordDelay(
                 WHEN operator_note IS NULL OR operator_note = '' THEN ?
                 ELSE operator_note || char(10) || ? END,
               promised_ship_date = ?, updated_at = ?
-        WHERE id = ? AND status IN (${placeholders(DELAYABLE_FROM)})`,
+        WHERE id = ? AND status IN (${placeholders(DELAYABLE_FROM)}) AND refund_started_at IS NULL AND stripe_refund_id IS NULL`,
     )
     .bind(date, date, note, line, line, date, now, id, ...DELAYABLE_FROM)
     .run();
@@ -330,16 +335,22 @@ export async function prepareResend(
   }
   if (!ORDER_ID_PATTERN.test(id)) return fail("not_found", "Order not found.");
   const { column, statuses } = RESENDABLE_EMAILS[input.email];
+  const verifiedRefund = input.email === "cancelled"
+    ? " AND (status != 'refunded' OR (refund_started_at IS NOT NULL AND stripe_refund_id IS NOT NULL))"
+    : "";
   const result = await db
     .prepare(
       `UPDATE gearswipe_dropship_orders SET ${column} = NULL
-        WHERE id = ? AND status IN (${placeholders(statuses)})`,
+        WHERE id = ? AND status IN (${placeholders(statuses)})${verifiedRefund}`,
     )
     .bind(id, ...statuses)
     .run();
   if ((result.meta?.changes ?? 0) === 0) {
     const order = await getOrder(db, id);
     if (!order) return fail("not_found", "Order not found.");
+    if (input.email === "cancelled" && order.status === "refunded") {
+      return fail("refund_unconfirmed", "This older refund needs provider verification before a completion email can be sent.");
+    }
     return fail(
       "invalid_transition",
       `This order is ${order.status.replace(/_/g, " ")}, so the ${input.email} email can't be resent.`,
@@ -356,14 +367,15 @@ function noteLine(kind: "Cancelled" | "Refunded", reason: string | null, now: nu
 /**
  * paid | ordered_with_supplier -> cancelled, or -> refunded when refund is
  * true. A shipped order can't be cancelled here. The refund is created at
- * Stripe first, with an idempotency key per order, and only then is the
- * row changed; if Stripe throws, nothing changes and the error propagates.
+ * Stripe only after claiming a durable hold; finalization requires persisted
+ * provider reference and a succeeded response. An ambiguous create leaves
+ * the hold in place and requires manual reconciliation rather than a second create.
  */
 export async function cancelDropshipOrder(
   db: D1Like,
   stripe: StripeRefundClient | null,
   id: string,
-  input: { refund: boolean; reason?: string; now?: number },
+  input: { refund: boolean; reason?: string; now?: number; checkOnly?: boolean },
 ): Promise<DropshipAdminResult> {
   if (typeof input.refund !== "boolean") return fail("invalid_input", "Say whether to refund.");
   let reason: string | null = null;
@@ -379,6 +391,10 @@ export async function cancelDropshipOrder(
     return fail("invalid_transition", `This order is ${order.status.replace(/_/g, " ")} and can't be cancelled.`);
   }
 
+  if (input.checkOnly && (!input.refund || !order.stripe_refund_id)) {
+    return fail("refund_unconfirmed", "No Stripe refund reference was saved. Check the payment manually.");
+  }
+
   if (!input.refund) {
     const line = noteLine("Cancelled", reason, now);
     const result = await db
@@ -387,7 +403,7 @@ export async function cancelDropshipOrder(
             SET status = 'cancelled', cancelled_at = ?, updated_at = ?,
                 operator_note = CASE WHEN operator_note IS NULL OR operator_note = ''
                                      THEN ? ELSE operator_note || char(10) || ? END
-          WHERE id = ? AND status IN (${placeholders(CANCELLABLE_FROM)})`,
+          WHERE id = ? AND status IN (${placeholders(CANCELLABLE_FROM)}) AND refund_started_at IS NULL AND stripe_refund_id IS NULL`,
       )
       .bind(now, now, line, line, id, ...CANCELLABLE_FROM)
       .run();
@@ -399,39 +415,139 @@ export async function cancelDropshipOrder(
     return fail("invalid_transition", "This order has no Stripe payment to refund.");
   }
 
-  const refund = await stripe.refunds.create(
-    {
-      payment_intent: order.stripe_payment_intent,
-      metadata: { gearswipe_dropship_order_id: order.id },
-    },
-    { idempotencyKey: `refund-${order.id}` },
-  );
+  // A line of a cart paid in one Stripe payment refunds only its own price
+  // and its share of the tax; a single-item order refunds the whole payment.
+  let amount: number | undefined;
+  if (order.checkout_id) {
+    const siblings = await db
+      .prepare("SELECT COUNT(*) AS n FROM gearswipe_dropship_orders WHERE checkout_id = ?")
+      .bind(order.checkout_id)
+      .first<{ n: number }>();
+    if (Number(siblings?.n ?? 0) > 1) {
+      amount =
+        typeof order.total_cents === "number" ? order.total_cents : order.amount_cents + (order.tax_cents ?? 0);
+    }
+  }
+
+  let refund: Awaited<ReturnType<StripeRefundClient["refunds"]["create"]>>;
+  if (order.stripe_refund_id) {
+    // A prior create returned a reference. Never create again, even if
+    // Stripe's idempotency cache has expired.
+    refund = await stripe.refunds.retrieve(order.stripe_refund_id);
+    if (refund.id !== order.stripe_refund_id) {
+      return fail("refund_unconfirmed", "Stripe returned a different refund. Check the payment before continuing.");
+    }
+  } else {
+    const claim = await db.prepare(
+      `UPDATE gearswipe_dropship_orders SET refund_started_at = ?, updated_at = ?
+       WHERE id = ? AND status IN (${placeholders(CANCELLABLE_FROM)})
+         AND refund_started_at IS NULL AND stripe_refund_id IS NULL`,
+    ).bind(now, now, id, ...CANCELLABLE_FROM).run();
+    if (!(claim.meta?.changes ?? 0)) return explainNoChange(db, id);
+
+    refund = await stripe.refunds.create(
+      {
+        payment_intent: order.stripe_payment_intent,
+        ...(amount !== undefined ? { amount } : {}),
+        metadata: {
+          gearswipe_dropship_order_id: order.id,
+          ...(order.checkout_id ? { gearswipe_dropship_checkout_id: order.checkout_id } : {}),
+        },
+      },
+      { idempotencyKey: `refund-${order.id}` },
+    );
+    if (!refund.id) return fail("refund_unconfirmed", "Stripe did not confirm a refund reference. Check the payment before continuing.");
+    const saved = await db.prepare(
+      `UPDATE gearswipe_dropship_orders SET stripe_refund_id = ?, updated_at = ?
+       WHERE id = ? AND refund_started_at IS NOT NULL AND stripe_refund_id IS NULL`,
+    ).bind(refund.id, now, id).run();
+    if (!(saved.meta?.changes ?? 0)) return explainNoChange(db, id);
+  }
+
+  if (refund.status === "pending" || refund.status === "requires_action") {
+    return fail("refund_pending", "Stripe has not completed this refund. Fulfillment is on hold. Check the refund in Stripe, then check again here.");
+  }
+  if (refund.status !== "succeeded") {
+    return fail("refund_unconfirmed", "Stripe did not confirm this refund succeeded. Fulfillment is on hold. Review the payment in Stripe before proceeding.");
+  }
 
   const line = `${noteLine("Refunded", reason, now)} (Stripe refund ${refund.id})`;
   const result = await db
     .prepare(
       `UPDATE gearswipe_dropship_orders
-          SET status = 'refunded', stripe_refund_id = ?, cancelled_at = ?, updated_at = ?,
+          SET status = 'refunded', cancelled_at = ?, updated_at = ?,
+              refund_started_at = COALESCE(refund_started_at, ?),
               operator_note = CASE WHEN operator_note IS NULL OR operator_note = ''
                                    THEN ? ELSE operator_note || char(10) || ? END
-        WHERE id = ? AND status IN (${placeholders(CANCELLABLE_FROM)})`,
+        WHERE id = ? AND status IN (${placeholders(CANCELLABLE_FROM)}) AND stripe_refund_id = ?`,
     )
-    .bind(refund.id, now, now, line, line, id, ...CANCELLABLE_FROM)
+    .bind(now, now, now, line, line, id, ...CANCELLABLE_FROM, refund.id)
     .run();
-  if ((result.meta?.changes ?? 0) > 0) return afterChange(db, id, 1);
+  return afterChange(db, id, result.meta?.changes ?? 0);
+}
 
-  // The order moved (e.g. marked shipped) between the read and the refund.
-  // The money has gone back, so keep the refund id on the row for follow-up.
-  const raced = `[refund ${refund.id} was issued while the order changed status; check it]`;
-  await db
-    .prepare(
-      `UPDATE gearswipe_dropship_orders
-          SET stripe_refund_id = COALESCE(stripe_refund_id, ?), updated_at = ?,
-              operator_note = CASE WHEN operator_note IS NULL OR operator_note = ''
-                                   THEN ? ELSE operator_note || char(10) || ? END
-        WHERE id = ?`,
-    )
-    .bind(refund.id, now, raced, raced, id)
-    .run();
-  return explainNoChange(db, id);
+type RefundIssue = { code: "refund_pending" | "refund_unconfirmed"; message: string };
+
+export type DropshipCheckoutCancelResult =
+  | { ok: true; orders: DropshipOrderAdminRow[]; skipped: DropshipOrderAdminRow[]; refundIssues: RefundIssue[] }
+  | Extract<DropshipAdminResult, { ok: false }>;
+
+/**
+ * Cancel (and optionally refund) every line of a cart order paid in one
+ * Stripe payment, from any one of its lines. Each line is cancelled as on
+ * its own (its own refund, idempotency key and note); lines already
+ * shipped, cancelled or refunded are left as they are and reported in
+ * `skipped`. A single-item order is just that order.
+ */
+export async function cancelDropshipCheckout(
+  db: D1Like,
+  stripe: StripeRefundClient | null,
+  id: string,
+  input: { refund: boolean; reason?: string; now?: number },
+): Promise<DropshipCheckoutCancelResult> {
+  const order = await getOrder(db, id);
+  if (!order) return { ok: false, code: "not_found", message: "Order not found." };
+  const lines = order.checkout_id
+    ? ((
+        await db
+          .prepare("SELECT * FROM gearswipe_dropship_orders WHERE checkout_id = ? ORDER BY (stripe_session_id IS NULL), created_at, rowid")
+          .bind(order.checkout_id)
+          .all<DropshipOrderAdminRow>()
+      ).results ?? [order])
+    : [order];
+
+  const orders: DropshipOrderAdminRow[] = [];
+  const skipped: DropshipOrderAdminRow[] = [];
+  const refundIssues: RefundIssue[] = [];
+  for (const line of lines) {
+    if (!(CANCELLABLE_FROM as readonly string[]).includes(line.status)) {
+      skipped.push(line);
+      continue;
+    }
+    let result: DropshipAdminResult;
+    try {
+      result = await cancelDropshipOrder(db, stripe, line.id, input);
+    } catch (error) {
+      // Preserve completed lines even when another provider response was
+      // ambiguous. Stop submitting further refunds during this request.
+      if (!input.refund || !orders.length) throw error;
+      refundIssues.push({ code: "refund_unconfirmed", message: "A later refund could not be confirmed. Check Stripe before continuing." });
+      const refreshed = await getOrder(db, line.id);
+      skipped.push(refreshed ?? line, ...lines.slice(lines.indexOf(line) + 1));
+      break;
+    }
+    if (!result.ok) {
+      if (result.code === "refund_pending" || result.code === "refund_unconfirmed") {
+        refundIssues.push({ code: result.code, message: result.message });
+      } else if (orders.length === 0) return result;
+      skipped.push((await getOrder(db, line.id)) ?? line);
+      continue;
+    }
+    orders.push(result.order);
+  }
+  if (orders.length === 0) {
+    if (refundIssues[0]) return { ok: false, ...refundIssues[0] };
+    return { ok: false, code: "invalid_transition", message: "No item in this order can be cancelled." };
+  }
+  return { ok: true, orders, skipped, refundIssues };
 }
