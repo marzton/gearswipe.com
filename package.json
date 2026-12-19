@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vinext dev",
     "build": "vinext build",
+    "postbuild": "node scripts/build-deploy-config.mjs",
     "start": "vinext start",
     "test": "npm run build && node --test tests/*.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler --ignore-pattern .wrangler-dry-run",
@@ -25,8 +26,10 @@
     "@sanity/client": "^8.18.0",
     "drizzle-orm": "0.45.4",
     "jose": "^6.3.1",
+    "lucide-react": "^1.91.0",
     "next": "16.5.1",
     "next-auth": "^5.0.0-beta.32",
+    "postal-mime": "4.2.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "stripe": "^23.3.0"
@@ -39,6 +42,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "@vitejs/plugin-rsc": "0.5.41",
+    "cf": "^1.1.0",
     "drizzle-kit": "0.31.11",
     "eslint": "10.16.0",
     "eslint-config-next": "16.5.0",
