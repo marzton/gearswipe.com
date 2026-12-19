@@ -1,5 +1,7 @@
 import Stripe from "stripe";
 
+import { GEARSWIPE_STATEMENT_DESCRIPTOR_SUFFIX } from "./statement-descriptor.ts";
+
 import {
   claimKeyForOrder,
   createOrderWithReservation,
@@ -224,6 +226,8 @@ export function buildCheckoutSessionParams(input: {
       gearswipe_order_id: orderId,
       gearswipe_product_id: product.id,
     },
+    // Card statements read "GOLDSHORE* GEARSWIPE" (see statement-descriptor.ts).
+    payment_intent_data: { statement_descriptor_suffix: GEARSWIPE_STATEMENT_DESCRIPTOR_SUFFIX },
     success_url: `${origin}/store/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${origin}/store`,
   };
