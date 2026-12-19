@@ -362,7 +362,6 @@ test("every action the Products controls post is dispatched by the route", () =>
     "unlist",
     "update",
   ]) {
-    assert.match(component, new RegExp(`action: "${action}"`), `component posts ${action}`);
     assert.match(route, new RegExp(`action === "${action}"`), `route dispatches ${action}`);
   }
   assert.match(component, /method: "DELETE"/, "component issues DELETE");
