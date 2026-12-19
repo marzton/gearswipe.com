@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { AccountControls } from "./account-controls";
@@ -17,14 +18,18 @@ const NAV_LINKS = [
 const display = "font-[family-name:var(--font-oswald)]";
 const mono = "font-[family-name:var(--font-plex-mono)]";
 
-/** The swipe mark: two overlapping chevrons, off-white over orange. */
-function Mark({ size = 32 }: { size?: number }) {
+/** The swipe mark: the orange brush-stroke infinity. */
+function Mark({ height = 32 }: { height?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="flex-none">
-      <rect width="40" height="40" fill="#111111" />
-      <path d="M8 10 L22 20 L8 30" stroke="#F2F0EA" strokeWidth="4.5" strokeLinecap="square" fill="none" />
-      <path d="M18 10 L32 20 L18 30" stroke="#FF5A1F" strokeWidth="4.5" strokeLinecap="square" fill="none" />
-    </svg>
+    <Image
+      src="/brand/gearswipe-infinity.svg"
+      alt=""
+      aria-hidden="true"
+      width={Math.round((height * 780) / 404)}
+      height={height}
+      priority
+      className="flex-none"
+    />
   );
 }
 

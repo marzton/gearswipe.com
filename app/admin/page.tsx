@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import type { AdminOverview } from '@/lib/admin-overview';
+import { Header } from '@/components/Header';
+import { pilotOrigin } from '@/lib/ad-pilot/rules';
 
 interface ContentStats {
   fieldTests: number;
@@ -36,34 +37,24 @@ export default function AdminDashboard() {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [overviewFailed, setOverviewFailed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [showAdPilot, setShowAdPilot] = useState(false);
 
   useEffect(() => {
-    async function load() {
-      // The store overview and the content counts fail independently: one
-      // being down must not blank the whole dashboard.
-      const [overviewResult, contentResult] = await Promise.allSettled([
-        fetchJson('/api/admin/overview'),
-        Promise.all([
-          fetchJson('/api/admin/field-tests'),
-          fetchJson('/api/admin/products'),
-          fetchJson('/api/admin/comparisons'),
-          // The subscribers endpoint defaults to a 50-row page; ask for the
-          // full list (its max) so the count is the real count.
-          fetchJson('/api/admin/subscribers?limit=500'),
-        ]),
-      ]);
+    setShowAdPilot(window.location.origin === pilotOrigin);
+    async function loadStats() {
+      try {
+        const [fieldTests, products, comparisons, subscribers] = await Promise.all([
+          fetch('/api/admin/field-tests').then((r) => r.json()),
+          fetch('/api/admin/products').then((r) => r.json()),
+          fetch('/api/admin/comparisons').then((r) => r.json()),
+          fetch('/api/admin/subscribers').then((r) => r.json()),
+        ]);
 
-      if (overviewResult.status === 'fulfilled') {
-        setOverview(overviewResult.value as AdminOverview);
-      } else {
-        console.error('Failed to load store overview:', overviewResult.reason);
-        setOverviewFailed(true);
-      }
+        const confirmedSubs = Array.isArray(subscribers)
+          ? subscribers.filter((s: { confirmed?: boolean }) => s.confirmed).length
+          : 0;
 
-      if (contentResult.status === 'fulfilled') {
-        const [fieldTests, products, comparisons, subscribers] = contentResult.value;
-        const subs = Array.isArray(subscribers) ? subscribers : [];
-        setContent({
+        setStats({
           fieldTests: Array.isArray(fieldTests) ? fieldTests.length : 0,
           products: Array.isArray(products) ? products.length : 0,
           comparisons: Array.isArray(comparisons) ? comparisons.length : 0,
@@ -205,54 +196,49 @@ export default function AdminDashboard() {
                 </Link>
               </section>
 
-              <section className="border border-[#deded7] bg-white p-5">
-                <h2 className="text-xl font-semibold">Shop &amp; stock</h2>
-                <div className="mt-3 grid grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-[0.14em] text-[#5f5f59]">
-                      Listed
-                    </p>
-                    <p className="mt-1 text-3xl font-semibold">{overview.inventory.listed}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-[0.14em] text-[#5f5f59]">
-                      Sellable now
-                    </p>
-                    <p className="mt-1 text-3xl font-semibold">{overview.inventory.sellableNow}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-[0.14em] text-[#5f5f59]">
-                      Out of stock
-                    </p>
-                    <p className="mt-1 text-3xl font-semibold">{overview.inventory.outOfStock}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold uppercase tracking-[0.14em] text-[#5f5f59]">
-                      Listed, stock check old
-                    </p>
-                    <p className="mt-1 text-3xl font-semibold">
-                      {overview.inventory.listedWithStaleCheck}
-                    </p>
-                  </div>
-                </div>
-                {overview.inventory.blocked.length > 0 ? (
-                  <>
-                    <h3 className="mt-5 text-base font-semibold">Can&apos;t be bought</h3>
-                    <ul className="mt-2 divide-y divide-[#deded7]">
-                      {overview.inventory.blocked.map((item) => (
-                        <li key={item.gsId} className="py-3">
-                          <p className="text-base font-semibold">{item.title}</p>
-                          <p className="mt-0.5 text-sm text-[#5f5f59]">
-                            {item.reasons.join(' · ')}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
-                <Link href="/admin/products" className="mt-4 inline-block text-base font-semibold underline">
-                  Review queue →
-                </Link>
+              <section className="gs-admin-card">
+                <h2>MANAGEMENT</h2>
+                <nav className="gs-admin-nav">
+                  {showAdPilot && (
+                    <Link href="/ad-pilot" className="gs-admin-link">Ad Studio pilot →</Link>
+                  )}
+                  <Link href="/admin/store" className="gs-admin-link">
+                    Store →
+                  </Link>
+                  <Link href="/admin/orders" className="gs-admin-link">
+                    Orders →
+                  </Link>
+                  <Link href="/admin/stripe" className="gs-admin-link">
+                    Stripe →
+                  </Link>
+                  <Link href="/admin/field-tests" className="gs-admin-link">
+                    Field Tests →
+                  </Link>
+                  <Link href="/admin/products" className="gs-admin-link">
+                    Products →
+                  </Link>
+                  <Link href="/admin/comparisons" className="gs-admin-link">
+                    Comparisons →
+                  </Link>
+                  <Link href="/admin/subscribers" className="gs-admin-link">
+                    Subscribers →
+                  </Link>
+                  <Link href="/admin/campaigns" className="gs-admin-link">
+                    Email Campaigns →
+                  </Link>
+                  <Link href="/admin/research" className="gs-admin-link">
+                    Research Workspace →
+                  </Link>
+                  <Link href="/admin/production" className="gs-admin-link">
+                    Production Desk →
+                  </Link>
+                  <Link href="/admin/articles" className="gs-admin-link">
+                    Editorial CMS →
+                  </Link>
+                  <Link href="/admin/articles" className="gs-admin-link">
+                    Editorial CMS →
+                  </Link>
+                </nav>
               </section>
             </>
           ) : overviewFailed ? (

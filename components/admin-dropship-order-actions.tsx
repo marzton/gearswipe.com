@@ -13,6 +13,8 @@ type Props = {
   promisedShipDate?: string | null;
   /** The order is one item of a cart paid in one Stripe payment. */
   inCartOrder?: boolean;
+  refundHold?: boolean;
+  refundRecorded?: boolean;
 };
 
 const RESEND_OPTIONS: Array<{ value: string; label: string; statuses: string[] }> = [
@@ -59,6 +61,8 @@ export function AdminDropshipOrderActions({
   currentTracking,
   promisedShipDate,
   inCartOrder = false,
+  refundHold = false,
+  refundRecorded = false,
 }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -78,12 +82,12 @@ export function AdminDropshipOrderActions({
     ? resendChoice
     : resendOptions[0]?.value ?? "";
 
-  const canOrder = status === "paid";
-  const canShip = status === "paid" || status === "ordered_with_supplier" || status === "shipped";
-  const canCancel = status === "paid" || status === "ordered_with_supplier";
-  const canDelay = status === "paid" || status === "ordered_with_supplier";
+  const canOrder = !refundHold && status === "paid";
+  const canShip = !refundHold && (status === "paid" || status === "ordered_with_supplier" || status === "shipped");
+  const canCancel = !refundHold && (status === "paid" || status === "ordered_with_supplier");
+  const canDelay = canCancel;
   const canResend = resendOptions.length > 0;
-  if (!canOrder && !canShip && !canCancel && !canDelay && !canResend) return null;
+  if (!canOrder && !canShip && !canCancel && !canDelay && !canResend && !refundHold) return null;
 
   async function post(payload: Record<string, unknown>, recipient: "buyer" | "owner" = "buyer") {
     setBusy(true);
@@ -96,11 +100,15 @@ export function AdminDropshipOrderActions({
         body: JSON.stringify(payload),
       });
       const data = (await response.json().catch(() => null)) as
-        | { ok?: boolean; message?: string; error?: string; email?: string }
+        | { ok?: boolean; message?: string; code?: string; error?: string; email?: string; refundIssues?: { code: string }[] }
         | null;
       if (!response.ok || !data?.ok) {
         setError(data?.message ?? data?.error ?? `Request failed (${response.status}).`);
+        if (data?.code?.startsWith("refund_") || data?.code === "stripe_error") router.refresh();
         return;
+      }
+      if (data.refundIssues?.length) {
+        setError("Only completed lines were marked refunded. Check the remaining lines in Stripe before continuing.");
       }
       if (data.email) {
         const who = recipient === "owner" ? "Owner" : "Buyer";
@@ -173,6 +181,16 @@ export function AdminDropshipOrderActions({
 
   return (
     <div className="mt-3 space-y-3 border-t border-[#ededeb] pt-3 text-sm">
+      {refundHold ? (
+        <div className="space-y-1" role="status">
+          <p>Refund review: fulfillment is on hold.</p>
+          {refundRecorded ? (
+            <button type="button" className={quietButtonClass} disabled={busy} onClick={() => void post({ action: "cancel", refund: true, checkOnly: true })}>
+              Check Stripe refund
+            </button>
+          ) : <p>Check Stripe manually before taking another action. No refund reference was saved.</p>}
+        </div>
+      ) : null}
       {canOrder ? (
         <form onSubmit={onOrdered} className="flex flex-wrap items-end gap-2">
           <label className="min-w-[12rem] flex-1">

@@ -20,6 +20,7 @@ const migrations = [
   "0016_dropship_hold_owner.sql",
   "0017_dropship_order_tax.sql",
   "0018_dropship_checkout_groups.sql",
+  "0019_dropship_refund_attempt.sql",
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
 
 const NOW = Date.UTC(2026, 11, 15, 20, 0, 0);
@@ -236,15 +237,16 @@ test("cancel with refund: calls Stripe with payment intent and idempotency key, 
   assert.deepEqual(stripe.calls[0].options, { idempotencyKey: `refund-${id}` });
 });
 
-test("cancel with refund: Stripe failure leaves the order unchanged and rethrows", async () => {
+test("cancel with refund: ambiguous Stripe failure holds the order and never creates again", async () => {
   const { sqlite, db } = createDb();
   const id = insertOrder(sqlite);
   const before = getRow(sqlite, id);
-  await assert.rejects(
-    cancelDropshipOrder(db, fakeStripe({ fail: true }), id, { refund: true, reason: "x", now: NOW }),
-    /card_declined/,
-  );
-  assert.deepEqual(getRow(sqlite, id), before);
+  const stripe = fakeStripe({ fail: true });
+  await assert.rejects(cancelDropshipOrder(db, stripe, id, { refund: true, now: NOW }), /card_declined/);
+  assert.deepEqual({ ...getRow(sqlite, id) }, { ...before, refund_started_at: NOW, updated_at: NOW });
+  const retry = await cancelDropshipOrder(db, stripe, id, { refund: true, now: NOW + 90_000_000 });
+  assert.equal(retry.code, "refund_unconfirmed");
+  assert.equal(stripe.calls.length, 1);
 });
 
 test("cancel with refund: no payment intent is refused without calling Stripe", async () => {
@@ -303,4 +305,68 @@ test("cancelling a whole cart order refunds each open line and skips shipped one
   assert.equal(getRow(sqlite, lead).status, "refunded");
   assert.equal(getRow(sqlite, second).status, "refunded");
   assert.equal(getRow(sqlite, shipped).status, "shipped");
+});
+
+test("pending refund holds fulfillment, stores its reference and only finalizes after retrieving success", async () => {
+  const { sqlite, db } = createDb();
+  const id = insertOrder(sqlite);
+  const stripe = fakeStripe();
+  const succeeded = stripe.refunds.create;
+  stripe.refunds.create = async (...args) => ({ ...await succeeded(...args), status: "pending" });
+  const retrieves = [];
+  stripe.refunds.retrieve = async (id) => { retrieves.push(id); return { id, status: "succeeded" }; };
+  const pending = await cancelDropshipOrder(db, stripe, id, { refund: true, now: NOW });
+  assert.equal(pending.code, "refund_pending");
+  assert.equal(getRow(sqlite, id).status, "paid");
+  assert.equal(getRow(sqlite, id).stripe_refund_id, "re_test_123");
+  assert.equal((await markShipped(db, id, { carrier: "ups", trackingNumber: "1Z999AA10123456784" })).ok, false);
+  assert.equal((await markOrderedWithSupplier(db, id, { supplierOrderRef: "PO-123" })).ok, false);
+  assert.equal((await cancelDropshipOrder(db, null, id, { refund: false })).ok, false);
+  const completed = await cancelDropshipOrder(db, stripe, id, { refund: true, now: NOW + 1 });
+  assert.equal(completed.order.status, "refunded");
+  assert.deepEqual(retrieves, ["re_test_123"]);
+  assert.equal(stripe.calls.length, 1);
+});
+
+test("failed or unknown refund does not finalize or create another refund on retry", async () => {
+  const { sqlite, db } = createDb();
+  const id = insertOrder(sqlite);
+  const stripe = fakeStripe();
+  const succeeded = stripe.refunds.create;
+  stripe.refunds.create = async (...args) => ({ ...await succeeded(...args), status: "failed" });
+  stripe.refunds.retrieve = async (id) => ({ id, status: "failed" });
+  for (const now of [NOW, NOW + 90_000_000]) {
+    const result = await cancelDropshipOrder(db, stripe, id, { refund: true, now });
+    assert.equal(result.code, "refund_unconfirmed");
+    assert.equal(getRow(sqlite, id).status, "paid");
+  }
+  assert.equal(stripe.calls.length, 1);
+});
+
+test("a group reports pending separately and returns only completed items for buyer notice", async () => {
+  const { sqlite, db } = createDb();
+  const a = insertOrder(sqlite, { checkout_id: "dsc_refund_pending", stripe_payment_intent: "pi_group", total_cents: 25000 });
+  const b = insertOrder(sqlite, { checkout_id: "dsc_refund_pending", stripe_session_id: null, stripe_payment_intent: "pi_group", total_cents: 30000 });
+  const stripe = fakeStripe();
+  const succeeded = stripe.refunds.create;
+  stripe.refunds.create = async (...args) => {
+    const value = await succeeded(...args);
+    return { id: args[0].amount === 25000 ? "re_first" : "re_second", status: args[0].amount === 25000 ? "pending" : value.status };
+  };
+  const result = await cancelDropshipCheckout(db, stripe, a, { refund: true, now: NOW });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.orders.map(({ id }) => id), [b]);
+  assert.deepEqual(result.skipped.map(({ id }) => id), [a]);
+  assert.equal(result.refundIssues[0].code, "refund_pending");
+  assert.deepEqual(stripe.calls.map(({ params }) => params.amount), [25000, 30000]);
+});
+
+test("checking a refund without a stored reference never creates one", async () => {
+  const { sqlite, db } = createDb();
+  const id = insertOrder(sqlite);
+  const stripe = fakeStripe();
+  const result = await cancelDropshipOrder(db, stripe, id, { refund: true, checkOnly: true, now: NOW });
+  assert.equal(result.code, "refund_unconfirmed");
+  assert.equal(stripe.calls.length, 0);
+  assert.equal(getRow(sqlite, id).refund_started_at, null);
 });

@@ -313,6 +313,8 @@ export default async function AdminOrdersPage({
                   orderId={order.id}
                   orderLabel={label}
                   status={order.status}
+                  refundHold={(order.status === "paid" || order.status === "ordered_with_supplier") && (order.refund_started_at != null || Boolean(order.stripe_refund_id))}
+                  refundRecorded={Boolean(order.stripe_refund_id)}
                   currentCarrier={carrier}
                   currentCarrierLabel={order.tracking_carrier_label}
                   currentTracking={order.tracking_ref}
