@@ -144,8 +144,41 @@ test("product pages resolve static and listed records, and nothing else", async 
   const { sqlite, db } = createDb();
   const listed = insertRecord(sqlite);
   const hidden = insertRecord(sqlite, { state: "approved" });
-  assert.equal((await findShopProduct(db, "custom-pc-build"))?.id, "custom-pc-build");
+  assert.equal((await findShopProduct(db, "windows-11-pro-key"))?.id, "windows-11-pro-key");
+  assert.equal(await findShopProduct(db, "custom-pc-build"), null);
   assert.equal((await findShopProduct(db, listed.gs_id))?.id, listed.gs_id);
   assert.equal(await findShopProduct(db, hidden.gs_id), null);
   assert.equal(await findShopProduct(db, "yubikey-5-nfc"), null);
+});
+
+test("sitemap lists every product /shop shows, including listed inventory", async () => {
+  const { buildSitemapEntries, SITE_URL } = await import("../lib/sitemap-entries.ts");
+  const { sqlite, db } = createDb();
+  const listed = insertRecord(sqlite);
+  insertRecord(sqlite, { state: "needs_review" }); // not public, must not be listed
+  const urls = buildSitemapEntries(await loadShopProducts(db)).map((entry) => entry.url);
+
+  assert.ok(urls.includes(`${SITE_URL}/shop`));
+  assert.ok(urls.includes(`${SITE_URL}/shop/${listed.gs_id}`));
+  for (const product of storeProducts) assert.ok(urls.includes(`${SITE_URL}/shop/${product.id}`));
+  assert.equal(urls.filter((url) => url.includes("/shop/gs_test_")).length, 1);
+  assert.equal(new Set(urls).size, urls.length);
+});
+
+test("sitemap falls back to the static catalog when D1 is unavailable", async () => {
+  const { buildSitemapEntries, SITE_URL } = await import("../lib/sitemap-entries.ts");
+  const urls = buildSitemapEntries(await loadShopProducts(undefined)).map((entry) => entry.url);
+  assert.equal(
+    urls.filter((url) => url.startsWith(`${SITE_URL}/shop/`)).length,
+    storeProducts.length,
+  );
+});
+
+test("sitemap lists a product id once and encodes it", async () => {
+  const { buildSitemapEntries, SITE_URL } = await import("../lib/sitemap-entries.ts");
+  const urls = buildSitemapEntries([{ id: "a b" }, { id: "a b" }, { id: "" }]).map((entry) => entry.url);
+  assert.deepEqual(
+    urls.filter((url) => url.startsWith(`${SITE_URL}/shop/`)),
+    [`${SITE_URL}/shop/a%20b`],
+  );
 });
