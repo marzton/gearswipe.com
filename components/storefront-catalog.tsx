@@ -259,14 +259,12 @@ export function StorefrontCatalog({
             </span>
           </>
         ) : (
-          <span className="flex h-full w-full flex-col items-center justify-center gap-1 p-[8%] text-center">
-            <span className="font-mono text-[10px] uppercase leading-4 tracking-[0.14em] text-gs-ink/45">
-              {product.badge}
-            </span>
-            <span className="font-display text-lg font-semibold uppercase leading-tight tracking-[0.04em] text-gs-ink/35">
-              {product.name}
-            </span>
-          </span>
+          <div className="relative flex h-full w-full items-center justify-center p-[8%] text-center">
+            <div className="absolute inset-x-0 bottom-0 flex h-[55%] flex-col justify-center gap-1 px-4 bg-gs-obsidian/45">
+              <span className="font-mono text-[10px] uppercase leading-4 tracking-[0.14em] text-gs-paper/70">{product.badge}</span>
+              <h3 className="font-display text-lg font-semibold uppercase leading-tight tracking-[0.04em] text-gs-paper">{product.name}</h3>
+            </div>
+          </div>
         )}
       </Link>
 
