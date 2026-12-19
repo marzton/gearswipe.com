@@ -110,7 +110,7 @@ if (event.key === "Escape") setOpen(false);
                 ))}
                 <li>
                   <Link
-                    href="/shop#contact"
+                    href="/contact"
                     onClick={close}
                     className="text-base transition-colors hover:text-muted-foreground"
                   >
@@ -163,7 +163,7 @@ export function ShopNav() {
 
         <div className="flex items-center gap-5 ml-auto">
           <Link
-            href="/shop#contact"
+            href="/contact"
             className="hidden text-sm hover:opacity-70 transition-opacity sm:block"
           >
             Contact

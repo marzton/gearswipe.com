@@ -30,6 +30,15 @@ export type StoreProduct = {
   specs?: ReadonlyArray<StoreProductSpec>;
   imageUrl?: string;
   /**
+   * Every photo for this product, lead image first. The shop grid card shows
+   * the first and swaps to the second on hover; the detail-page carousel
+   * (a later cut) reads the same list. Resolve through productImageList —
+   * when this is unset it falls back to the single imageUrl. Multi-photo
+   * population lands with the photos-to-R2 cut, from the staged image
+   * manifest (37 verified photos, 3–5 per SKU).
+   */
+  imageUrls?: ReadonlyArray<string>;
+  /**
    * Purchase URL for an "external" product. Set only when the product is
    * cleared for public sale; a populated field is never sufficient on its
    * own (see the clearance gates documented on previewStoreProducts).
@@ -411,6 +420,16 @@ export const storeCategoryOrder = [
 
 export function findStoreProduct(productId: string) {
   return storeProducts.find((product) => product.id === productId) ?? null;
+}
+
+/**
+ * The product's photo list: the explicit imageUrls when set, else the single
+ * imageUrl, else empty. Cards and (later) the detail-page carousel read
+ * photos only through here, so a product's images live in exactly one shape.
+ */
+export function productImageList(product: StoreProduct): ReadonlyArray<string> {
+  if (product.imageUrls && product.imageUrls.length > 0) return product.imageUrls;
+  return product.imageUrl ? [product.imageUrl] : [];
 }
 
 /**
