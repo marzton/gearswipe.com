@@ -170,7 +170,7 @@ export default function SignupPage() {
           )}
         </section>
       </div>
-      <SiteFooter />
     </main>
+    <SiteFooter />
   );
 }
