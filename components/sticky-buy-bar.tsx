@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { StoreProductAction } from "../lib/store-catalog";
-import { useDropshipCheckout } from "./use-dropship-checkout";
+import { useDropshipAddToCart } from "./use-dropship-checkout";
 
 type StickyBuyBarProps = {
   /** id of the page's inline Buy action; the bar hides once it is fully visible above the bar. */
@@ -20,18 +20,16 @@ const buttonClass =
   "shrink-0 border border-[#111111] bg-[#111111] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#262626] disabled:opacity-60";
 
 function DropshipBarButton({ productId, label }: { productId: string; label: string }) {
-  const { busy, message, start } = useDropshipCheckout(productId);
+  const { busy, inCart, add } = useDropshipAddToCart(productId);
   return (
     <div className="flex shrink-0 flex-col items-end gap-1">
-      <button type="button" disabled={busy} onClick={start} className={buttonClass}>
-        {busy ? "Starting…" : label}
+      <button type="button" disabled={busy} onClick={add} className={`touch-manipulation ${buttonClass}`}>
+        {label}
       </button>
-      {message ? (
-        // The inline button's message is the one live region, so screen
-        // readers hear a checkout error once.
-        <p className="max-w-[14rem] text-right text-xs text-[#5f5f59]">
-          {message}
-        </p>
+      {inCart ? (
+        <Link href="/cart" className="text-xs font-medium text-[#111111] underline">
+          In your cart · View cart
+        </Link>
       ) : null}
     </div>
   );
@@ -43,7 +41,7 @@ function DropshipBarButton({ productId, label }: { productId: string; label: str
  * product name, price and Buy button stay pinned to the bottom of the
  * screen. It hides once the page's own Buy action is fully in view above
  * it, and stays hidden below it, so there is never a second Buy button on
- * screen. It starts the same checkout as the inline button.
+ * screen. It adds to the cart exactly as the inline button does.
  */
 export function StickyBuyBar({
   targetId,
@@ -85,7 +83,7 @@ export function StickyBuyBar({
     );
   } else if (actionType === "quote") {
     action = (
-      <Link href="/build/custom-pc" className={buttonClass}>
+      <Link href="/contact" className={buttonClass}>
         {actionLabel}
       </Link>
     );

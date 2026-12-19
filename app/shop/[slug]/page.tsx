@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
 import { StickyBuyBar } from "../../../components/sticky-buy-bar";
-import { DropshipCheckoutProvider } from "../../../components/use-dropship-checkout";
+import { DropshipCartProvider } from "../../../components/use-dropship-checkout";
 import { getRuntimeEnv } from "../../../db";
 import type { D1Like } from "../../../lib/license-pool";
 import { resolveOfferAvailability } from "../../../lib/product-offer-availability";
+import { isPubliclyVisible } from "../../../lib/key-product-visibility";
 import { findShopProduct } from "../../../lib/shop-catalog";
+import { storeProducts } from "../../../lib/store-catalog";
 import {
   productJsonLd,
   productMetaDescription,
@@ -63,6 +66,9 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
   const product = await findShopProduct(db, slug);
   if (!product) notFound();
   const offerAvailability = await resolveOfferAvailability(db, product);
+  // License-key products stay hidden until a key can be delivered, the same
+  // rule /shop applies to their cards (lib/key-product-visibility.ts).
+  if (!isPubliclyVisible(product, offerAvailability)) notFound();
 
   const related = storeProducts
     .filter((candidate) => candidate.id !== product.id)
@@ -77,7 +83,7 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(productJsonLd(product, offerAvailability)) }}
       />
       <SiteHeader />
-      <DropshipCheckoutProvider productId={product.id}>
+      <DropshipCartProvider productId={product.id}>
         <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 sm:px-6 lg:px-8">
           <div className="flex justify-end py-4">
             <Link href="/shop" className="border border-[#deded7] px-3 py-2 text-sm">
@@ -162,7 +168,7 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
                   <DropshipBuyButton productId={product.id} label={product.actionLabel} />
                 ) : product.actionType === "quote" ? (
                   <Link
-                    href="/build/custom-pc"
+                    href="/contact"
                     className="border border-[#111111] px-4 py-3 text-sm font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
                   >
                     {product.actionLabel}
@@ -188,7 +194,7 @@ export default async function ShopProductPage({ params }: ShopProductParams) {
           actionType={product.actionType}
           externalPurchaseUrl={product.externalPurchaseUrl}
         />
-      </DropshipCheckoutProvider>
+      </DropshipCartProvider>
       <SiteFooter />
     </main>
   );

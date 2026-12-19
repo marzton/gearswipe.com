@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import { getRuntimeEnv } from "@/db";
 import type { D1Like } from "@/lib/license-pool";
 import {
+  cancelDropshipCheckout,
   cancelDropshipOrder,
   markOrderedWithSupplier,
   markShipped,
@@ -50,12 +51,13 @@ function createRefundClient(): StripeRefundClient {
     ...base,
     refunds: {
       create: (params, options) => stripe.refunds.create(params, options),
+      retrieve: (id) => stripe.refunds.retrieve(id),
     },
   };
 }
 
 function failureResponse(result: Extract<DropshipAdminResult, { ok: false }>): Response {
-  const status = result.code === "not_found" ? 404 : result.code === "invalid_transition" ? 409 : 400;
+  const status = result.code === "not_found" ? 404 : result.code === "invalid_input" ? 400 : 409;
   return Response.json({ ok: false, code: result.code, message: result.message }, { status });
 }
 
@@ -73,6 +75,7 @@ async function sendQuietly(send: () => Promise<EmailOutcome>, orderId: string): 
  *   { action: "ordered", supplierOrderRef }
  *   { action: "shipped", carrier, trackingNumber, carrierName? }  (carrierName for "other")
  *   { action: "cancel", refund: boolean, reason? }
+ *   { action: "cancel_order", refund: boolean, reason? }  (every item of a cart order)
  *   { action: "delay", newShipDate: "YYYY-MM-DD", note? }  (FTC Mail Order Rule notice)
  *   { action: "resend", email: "receipt" | "owner" | "shipped" | "cancelled" }
  * After a shipped, cancel or delay step the buyer is emailed; resend sends
@@ -124,7 +127,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return Response.json({ ok: true, order, email });
   }
 
-  if (action === "cancel") {
+  if (action === "cancel" || action === "cancel_order") {
     if (typeof body?.refund !== "boolean") {
       return Response.json(
         { ok: false, code: "invalid_input", message: "Say whether to refund." },
@@ -148,9 +151,39 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
     }
 
+    if (action === "cancel_order") {
+      let whole;
+      try {
+        whole = await cancelDropshipCheckout(db, stripe, id, { refund, reason });
+      } catch (error) {
+        console.error("Stripe refund failed for dropship order", id, error);
+        return Response.json(
+          {
+            ok: false,
+            code: "stripe_error",
+            message:
+              "A refund didn't finish, so some items may still be open. Check the payment in Stripe and the orders list before trying again.",
+          },
+          { status: 502 },
+        );
+      }
+      if (!whole.ok) return failureResponse(whole);
+      const [first] = whole.orders;
+      const email = await sendQuietly(
+        () =>
+          sendBuyerCancelled(db, first, createResendMailSender(), {
+            refunded: refund,
+            lines: whole.orders,
+            ...dropshipMailOptions(origin),
+          }),
+        first.id,
+      );
+      return Response.json({ ok: true, order: first, orders: whole.orders, skipped: whole.skipped, refundIssues: whole.refundIssues, email });
+    }
+
     let result: DropshipAdminResult;
     try {
-      result = await cancelDropshipOrder(db, stripe, id, { refund, reason });
+      result = await cancelDropshipOrder(db, stripe, id, { refund, reason, checkOnly: body.checkOnly === true });
     } catch (error) {
       console.error("Stripe refund failed for dropship order", id, error);
       return Response.json(

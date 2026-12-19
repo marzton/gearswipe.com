@@ -11,6 +11,15 @@
   --gs-hairline: #deded7;
   --gs-muted: #8b8d8f;
 
+  /* Gemini "Remix Gemini Supply" transplant tokens (first cut: shop grid):
+     Carbon Obsidian / Slate dark surfaces, Warm Stone studio plates, and the
+     hairlines that rule the dark surfaces. Signal Orange and Warm Stone reuse
+     the brand slots above (--gs-accent / --gs-paper are the same values). */
+  --gs-obsidian: #0c0c0e;
+  --gs-slate: #161619;
+  --gs-hairline-dark: rgb(242 240 234 / 0.14);
+  --gs-hairline-dark-strong: rgb(242 240 234 / 0.3);
+
   --background: var(--gs-paper);
   --foreground: var(--gs-ink);
 }
@@ -30,11 +39,13 @@
   --color-gs-accent: var(--gs-accent);
   --color-gs-hairline: var(--gs-hairline);
   --color-gs-muted: var(--gs-muted);
+  --color-gs-obsidian: var(--gs-obsidian);
+  --color-gs-slate: var(--gs-slate);
+  --color-gs-hairline-dark: var(--gs-hairline-dark);
+  --color-gs-hairline-dark-strong: var(--gs-hairline-dark-strong);
   --font-sans: var(--font-plex-sans);
   --font-mono: var(--font-plex-mono);
   --font-display: var(--font-oswald);
-}
-
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -131,6 +142,18 @@ video {
 }
 
 @layer utilities {
+  /* Gemini transplant: Warm Stone studio plate behind product photos in the
+     Clean Catalog grid (radial falloff from the design source's tokens.css).
+     Product images sit on it with object-contain + mix-blend-multiply. */
+  .gs-studio-plate {
+    background: radial-gradient(
+      ellipse 88% 82% at 50% 48%,
+      #f8f6f1 0%,
+      #f2f0ea 62%,
+      #e6e2d8 100%
+    );
+  }
+
   /* Hide scrollbar for Chrome, Safari and Opera */
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
@@ -146,4 +169,61 @@ video {
 ::selection {
   background: rgba(255, 90, 31, 0.25);
   color: var(--gs-ink);
+}
+
+/*
+ * "Added to cart" spray (components/cart-spray.tsx): a quick burst of
+ * orange mist and spray-paint speckle behind one line of text. The whole
+ * piece fades in and out over --gs-spray-ms.
+ */
+.gs-spray {
+  min-height: 7rem;
+  min-width: 12rem;
+  padding: 1.75rem 2rem;
+  animation: gs-spray-fade var(--gs-spray-ms, 1400ms) ease-out both;
+}
+.gs-spray-mist,
+.gs-spray-speckle {
+  position: absolute;
+  pointer-events: none;
+  animation: gs-spray-burst var(--gs-spray-ms, 1400ms) cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.gs-spray-mist {
+  inset: -1.5rem -2.5rem;
+  border-radius: 9999px;
+  background:
+    radial-gradient(closest-side, rgb(255 90 31 / 0.96), rgb(255 90 31 / 0.82) 45%, rgb(255 110 40 / 0) 100%),
+    radial-gradient(closest-side at 18% 40%, rgb(255 150 60 / 0.85), rgb(255 150 60 / 0)),
+    radial-gradient(closest-side at 84% 62%, rgb(255 70 20 / 0.8), rgb(255 70 20 / 0));
+  filter: blur(9px);
+}
+.gs-spray-speckle {
+  inset: -3.5rem -5rem;
+  background-image:
+    radial-gradient(rgb(255 90 31 / 0.9) 1.1px, transparent 1.7px),
+    radial-gradient(rgb(255 135 50 / 0.8) 1.5px, transparent 2.2px);
+  background-size: 11px 13px, 17px 15px;
+  background-position: 0 0, 6px 7px;
+  -webkit-mask-image: radial-gradient(closest-side, #000 30%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 30%, transparent 100%);
+}
+.gs-spray[data-cart-spray="error"] .gs-spray-mist {
+  filter: blur(9px) saturate(0.85) brightness(1.08);
+}
+@keyframes gs-spray-fade {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  72% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes gs-spray-burst {
+  0% { transform: scale(0.35); }
+  18% { transform: scale(1.04); }
+  100% { transform: scale(1.12); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gs-spray-mist,
+  .gs-spray-speckle {
+    animation: none;
+  }
 }
