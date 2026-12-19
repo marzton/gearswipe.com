@@ -2,6 +2,8 @@ import type { MetadataRoute } from "next";
 import { getRuntimeEnv } from "../db";
 import type { D1Like } from "../lib/license-pool";
 import { loadShopProducts } from "../lib/shop-catalog";
+import { isKeyDeliveryProduct, isPubliclyVisible } from "../lib/key-product-visibility";
+import { resolveOfferAvailability } from "../lib/product-offer-availability";
 import { buildSitemapEntries } from "../lib/sitemap-entries";
 
 // Listed inventory lives in D1, which is only bound at request time; a
@@ -16,6 +18,14 @@ export const dynamic = "force-dynamic";
  * unavailable, `loadShopProducts` falls back to the static catalog.
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const products = await loadShopProducts(getRuntimeEnv()?.DB as unknown as D1Like | undefined);
-  return buildSitemapEntries(products);
+  const db = getRuntimeEnv()?.DB as unknown as D1Like | undefined;
+  const products = await loadShopProducts(db);
+  // Leave out license-key products while their pages are hidden (no
+  // deliverable key), so the sitemap never lists a page that 404s.
+  const visible: typeof products = [];
+  for (const product of products) {
+    const availability = isKeyDeliveryProduct(product) ? await resolveOfferAvailability(db, product) : null;
+    if (isPubliclyVisible(product, availability)) visible.push(product);
+  }
+  return buildSitemapEntries(visible);
 }
