@@ -161,10 +161,28 @@ export async function findDropshipProduct(
  * reserveDropshipOrder and countDropshipUnitsLeft so stock shown elsewhere
  * can never disagree with what checkout will sell.
  */
-const DROPSHIP_UNITS_HELD_WHERE = `gs_id = ?
-                  AND COALESCE(livemode, 0) = ?
+const DROPSHIP_ACTIVE_HOLD_WHERE = `COALESCE(livemode, 0) = ?
                   AND (status IN ('paid', 'ordered_with_supplier', 'shipped')
                        OR (status = 'pending' AND created_at > ?))`;
+const DROPSHIP_UNITS_HELD_WHERE = `gs_id = ? AND ${DROPSHIP_ACTIVE_HOLD_WHERE}`;
+
+export function hasFreshDropshipStockCheck(checkedAt: number, now: number): boolean {
+  return Number.isFinite(checkedAt) && checkedAt > 0 &&
+    now - checkedAt <= DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS;
+}
+
+/** One read for the storefront, using the same hold predicate as checkout. */
+export async function countHeldDropshipUnitsByProduct(
+  db: D1Like,
+  input: { now: number; livemode: boolean },
+): Promise<ReadonlyMap<string, number>> {
+  const cutoff = input.now - DROPSHIP_RESERVATION_TTL_MINUTES * 60 * 1000;
+  const { results } = await db.prepare(
+    `SELECT gs_id, COUNT(*) AS held FROM gearswipe_dropship_orders
+      WHERE ${DROPSHIP_ACTIVE_HOLD_WHERE} GROUP BY gs_id`,
+  ).bind(input.livemode ? 1 : 0, cutoff).all<{ gs_id: string; held: number }>();
+  return new Map(results.map(row => [row.gs_id, Number(row.held)]));
+}
 
 /**
  * Units of a record a new checkout could still reserve: the supplier's
@@ -586,7 +604,7 @@ export async function checkDropshipBuyable(
     }
     throw new DropshipCheckoutError("unknown_product", "This item isn't available to buy right now.");
   }
-  if (now - product.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+  if (!hasFreshDropshipStockCheck(product.availability_checked_at, now)) {
     throw new DropshipCheckoutError(
       "stock_check_stale",
       "We're confirming stock for this item. Please check back soon.",
@@ -630,7 +648,7 @@ export async function createDropshipCheckoutSession(input: {
       "This item isn't available to buy right now.",
     );
   }
-  if (now - product.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+  if (!hasFreshDropshipStockCheck(product.availability_checked_at, now)) {
     throw new DropshipCheckoutError(
       "stock_check_stale",
       "We're confirming stock for this item. Please check back soon.",
@@ -765,7 +783,7 @@ export async function createDropshipCartCheckoutSession(input: {
         gsId,
       );
     }
-    if (now - product.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+    if (!hasFreshDropshipStockCheck(product.availability_checked_at, now)) {
       throw new DropshipCheckoutError(
         "stock_check_stale",
         `We're confirming stock for ${productName(product)}. Remove it to check out the rest, or try again soon.`,

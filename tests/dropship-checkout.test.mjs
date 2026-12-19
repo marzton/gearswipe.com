@@ -824,3 +824,57 @@ test("a new cart checkout in the same browser closes that browser's earlier cart
   const firstLines = cartRows(sqlite).filter((row) => row.checkout_id === first.order.checkout_id);
   assert.deepEqual(firstLines.map((row) => row.status), ["expired", "expired"]);
 });
+
+test("purchase controls use only fresh, listed stock and existing Stripe readiness", async () => {
+  const { sqlite, db } = createDb();
+  const fresh = insertRecord(sqlite, { qty_on_hand: 1 });
+  const held = insertRecord(sqlite, { qty_on_hand: 1 });
+  const stale = insertRecord(sqlite, { availability_checked_at: NOW - 8 * DAY });
+  const invalidLink = insertRecord(sqlite, { external_purchase_url: "not-a-cleared-link" });
+  const hidden = insertRecord(sqlite, { state: "needs_review" });
+  const linked = insertRecord(sqlite, { external_purchase_url: "https://www.amazon.com/dp/B000000001" });
+  await createDropshipCheckoutSession({ db, stripe: fakeStripe(), gsId: held.gs_id, origin: "https://example.test", now: NOW });
+  const options = {
+    dropshipCheckout: true, now: NOW,
+    stripeEnv: { STRIPE_SECRET_KEY: "sk_test_fixture", STRIPE_WEBHOOK_SECRET: "whsec_fixture" },
+  };
+  const lookup = async (overrides = {}, database = db) =>
+    new Map((await loadListedInventoryProducts(database, { ...options, ...overrides })).map(p => [p.id, p]));
+  const counted = [];
+  const observed = { prepare(sql) { counted.push(sql); return db.prepare(sql); } };
+  const byId = await lookup({}, observed);
+  assert.equal(counted.length, 2, "one listing query and one aggregated availability query, not a query per product");
+  assert.equal(byId.get(fresh.gs_id).checkoutAvailable, true);
+  for (const row of [held, stale, invalidLink]) {
+    assert.equal(byId.get(row.gs_id).checkoutAvailable, false, row.gs_id);
+  }
+  assert.equal(byId.get(hidden.gs_id), undefined);
+  assert.equal(byId.get(linked.gs_id).actionType, "external");
+  assert.equal(byId.get(linked.gs_id).checkoutAvailable, undefined);
+  assert.equal((await lookup({ stripeEnv: { STRIPE_SECRET_KEY: "sk_test_fixture" } })).get(fresh.gs_id).checkoutAvailable, false);
+  assert.equal((await lookup({ stripeEnv: { STRIPE_SECRET_KEY: "sk_live_fixture", STRIPE_WEBHOOK_SECRET: "whsec_fixture" }, liveModeEnabled: false })).get(fresh.gs_id).checkoutAvailable, false);
+  assert.equal((await lookup({ dropshipCheckout: false })).get(fresh.gs_id).actionType, "external");
+
+  // A cart cannot reserve more stock while the preview has a held unit, but
+  // test holds never block the separately configured live pool.
+  const live = await lookup({ stripeEnv: { STRIPE_SECRET_KEY: "sk_live_fixture", STRIPE_WEBHOOK_SECRET: "whsec_fixture" }, liveModeEnabled: true });
+  assert.equal(live.get(held.gs_id).checkoutAvailable, true);
+});
+
+test("catalog keeps browse and external links when the checkout lookup fails", async () => {
+  const { sqlite, db } = createDb();
+  const local = insertRecord(sqlite);
+  const external = insertRecord(sqlite, { external_purchase_url: "https://www.amazon.com/dp/B000000001" });
+  const broken = {
+    prepare(sql) {
+      if (sql.includes("GROUP BY gs_id")) throw new Error("fixture checkout DB failure");
+      return db.prepare(sql);
+    },
+  };
+  const byId = new Map((await loadListedInventoryProducts(broken, {
+    dropshipCheckout: true, now: NOW,
+    stripeEnv: { STRIPE_SECRET_KEY: "sk_test_fixture", STRIPE_WEBHOOK_SECRET: "whsec_fixture" },
+  })).map(p => [p.id, p]));
+  assert.equal(byId.get(local.gs_id).checkoutAvailable, false);
+  assert.equal(byId.get(external.gs_id).externalPurchaseUrl, external.external_purchase_url);
+});

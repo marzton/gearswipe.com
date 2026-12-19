@@ -51,7 +51,7 @@ function CardDropshipButton({ productId, label }: { productId: string; label: st
 /** Listed inventory sold through GearSwipe checkout or a cleared external link. */
 function isBuyableHere(product: StoreProduct): boolean {
   return (
-    product.actionType === "dropship" ||
+    (product.actionType === "dropship" && product.checkoutAvailable === true) ||
     (product.actionType === "external" && Boolean(product.externalPurchaseUrl))
   );
 }

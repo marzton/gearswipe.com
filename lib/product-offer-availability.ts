@@ -1,6 +1,6 @@
 import {
   countDropshipUnitsLeft,
-  DROPSHIP_STOCK_MAX_AGE_DAYS,
+  hasFreshDropshipStockCheck,
   findDropshipProduct,
 } from "./dropship-checkout.ts";
 import { countAvailableKeysForCheckout, reservationCutoff, type D1Like } from "./license-pool.ts";
@@ -15,8 +15,6 @@ import {
 } from "./stripe-checkout.ts";
 
 export type OfferAvailability = "InStock" | "OutOfStock";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Whether a product page may tell Google the item can be bought right now,
@@ -57,11 +55,12 @@ export async function resolveOfferAvailability(
   if (!isStripeCheckoutConfigured(stripeEnv, liveModeEnabled)) return null;
   try {
     if (product.actionType === "dropship") {
+      if (!stripeEnv.STRIPE_WEBHOOK_SECRET?.trim()) return null;
       const record = await findDropshipProduct(db, product.id);
       // No row passing the dropship gates (a separate read from the page's
       // catalog lookup): availability can't be verified, so no Offer.
       if (!record) return null;
-      if (now - record.availability_checked_at > DROPSHIP_STOCK_MAX_AGE_DAYS * DAY_MS) {
+      if (!hasFreshDropshipStockCheck(record.availability_checked_at, now)) {
         return "OutOfStock";
       }
       // Same mode rule as app/api/store/dropship-checkout: a live key sells
