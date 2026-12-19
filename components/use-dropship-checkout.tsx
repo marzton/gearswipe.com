@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { addDropshipToCart, readCart } from "../lib/cart";
+import { trackProductAdded } from "../lib/zaraz-ecommerce";
 import { showCartSpray } from "./cart-spray";
 
 type DropshipAddToCart = {
@@ -64,6 +65,9 @@ function useAddToCartState(productId: string): DropshipAddToCart {
         Number.isInteger(data.priceCents)
       ) {
         const result = addDropshipToCart({ productId, name: data.name, priceCents: data.priceCents });
+        if (result !== "already") {
+          trackProductAdded({ productId, productName: data.name, amountCents: data.priceCents });
+        }
         text = result === "already" ? `${data.name} is already in your cart` : `${data.name} added to cart`;
         tone = "added";
       } else if (typeof data?.message === "string" && data.message) {
