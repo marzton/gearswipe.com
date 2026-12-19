@@ -137,12 +137,18 @@ Complete checklist for deploying Sanity CMS + Auth + Email to both sites.
   - [ ] `NEXT_PUBLIC_SANITY_PROJECT_ID`
   - [ ] `SANITY_API_TOKEN`
   - [ ] `RESEND_API_KEY`
-  - [ ] `EMAIL_FROM`
+  - [ ] `EMAIL_FROM` (production value is set in the Cloudflare dashboard — Workers & Pages → gearswipe → Settings → Variables and Secrets — **not** in `wrangler.toml`; the `.env.local` entry is for local development only)
   - [ ] `NEXTAUTH_SECRET` (generate: `openssl rand -base64 32`)
   - [ ] `NEXTAUTH_URL`
   - [ ] `D1_DATABASE_ID`
 
 - [ ] For Goldshore, create separate `.env.goldshore.local` with different values
+
+> **Production note:** the deployed Worker does not read `.env.local`, and
+> `wrangler.toml` deliberately has no `[vars]` block. Production environment
+> variables — including `EMAIL_FROM` and `RESEND_API_KEY` — are set in the
+> Cloudflare dashboard only (Workers & Pages → gearswipe → Settings →
+> Variables and Secrets). See DEPLOYMENT.md § Dashboard Configuration.
 
 ## Phase 7: Authentication Setup
 
