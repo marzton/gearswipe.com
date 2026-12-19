@@ -1,11 +1,13 @@
 import { getRuntimeEnv } from "@/db";
 import type { D1Like } from "@/lib/license-pool";
 import {
+  deleteInventoryRecord,
   listInventoryRecord,
   unlistInventoryRecord,
   type InventoryActionCode,
   type InventoryActionResult,
 } from "@/lib/admin-store-dashboard";
+import { buildUpdatePatch } from "@/lib/admin-products";
 import { authorizeOperator, operatorApiFailure } from "@/lib/operator-auth";
 import { createD1InventoryStore } from "@/lib/inventory/store";
 import {
@@ -130,6 +132,12 @@ async function pushToMedusa(
  *     the same draft, never creates a second one)
  *   { action: "list" }   approved | pushed_draft -> listed (every /shop gate re-checked)
  *   { action: "unlist" } listed -> pushed_draft (off /shop; open orders untouched)
+ *   { action: "update", gsTitle?, gsDescription?, category?, dealerCostCents?,
+ *     msrpCents?, mapCents?, qtyOnHand?, markStockChecked? }
+ *     operator edit of the record's own fields (never the approved selling
+ *     price — Approve is its only writer, plan §4)
+ *
+ * DELETE removes the record outright; refused while it has open orders.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const authorization = await authorizeOperator();
@@ -194,6 +202,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     const store = createD1InventoryStore(d1);
     result = await runLifecycleAction("rejected", () => rejectRecord(store, id, { reason, now }));
+  } else if (action === "update") {
+    const parsed = buildUpdatePatch(body ?? {}, now);
+    if ("error" in parsed) {
+      return Response.json(
+        { ok: false, code: "invalid_input", message: parsed.error },
+        { status: 400 },
+      );
+    }
+    const store = createD1InventoryStore(d1);
+    const existing = await store.getRecord(id);
+    if (!existing) {
+      result = { ok: false, code: "not_found", message: "Item not found." };
+    } else {
+      await store.updateRecord(id, parsed.patch);
+      result = { ok: true, code: "updated", message: "Saved." };
+    }
   } else if (action === "set_eligibility") {
     const value = body?.value;
     if (typeof value !== "string" || !DROPSHIP_ELIGIBILITY_VALUES.includes(value as DropshipEligibility)) {
@@ -217,6 +241,29 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (result.ok) {
     // No per-action audit table exists; this line is the audit trail for who did what.
     console.info(`inventory ${action} (${result.code}): ${id} by ${operator}`);
+  }
+  return Response.json(result, { status: statusFor(result) });
+}
+
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const authorization = await authorizeOperator();
+  if (!authorization.authorized) return operatorApiFailure(authorization);
+
+  // Same anti-CSRF posture as POST: only this site's own pages may call it.
+  const requestOrigin = request.headers.get("origin");
+  if (!requestOrigin || requestOrigin !== new URL(request.url).origin) {
+    return Response.json({ ok: false, code: "forbidden", message: "Request not allowed." }, { status: 403 });
+  }
+
+  const db = getInventoryDb();
+  if (!db) {
+    return Response.json({ ok: false, code: "database_unavailable" }, { status: 503 });
+  }
+
+  const { id } = await params;
+  const result = await deleteInventoryRecord(db, id, { now: Date.now() });
+  if (result.ok) {
+    console.info(`inventory delete (${result.code}): ${id} by ${authorization.identity.email}`);
   }
   return Response.json(result, { status: statusFor(result) });
 }

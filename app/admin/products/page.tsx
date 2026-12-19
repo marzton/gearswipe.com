@@ -2,12 +2,25 @@ import { getRuntimeEnv } from "@/db";
 import type { D1Like } from "@/lib/license-pool";
 import { loadReviewQueueRows, type ReviewQueueRow } from "@/lib/inventory/review-queue";
 import type { MerchandisingTag } from "@/lib/inventory/merchandising";
-import { AdminReviewQueueActions } from "@/components/admin-review-queue-actions";
+import { AdminProductActions } from "@/components/admin-product-actions";
+import { AdminProductAdd } from "@/components/admin-product-add";
+import {
+  INVENTORY_BLOCKER_LABELS,
+  loadInventoryRows,
+} from "@/lib/admin-store-dashboard";
+import {
+  STOCK_CHECK_LABELS,
+  canListNow,
+  mergeProductRows,
+  type CombinedProductRow,
+} from "@/lib/admin-products";
 
 // Operator-only surface (the /admin layout enforces requireAdminAuth). This is
-// the Phase 1 review queue (docs/INVENTORY-MANAGER-PLAN.md §8): every
-// non-rejected inventory record, source evidence beside the GearSwipe
-// fields, curation signals, and the approve/reject/eligibility actions.
+// the combined Products + Inventory home: the Phase 1 review queue
+// (docs/INVENTORY-MANAGER-PLAN.md §8) and the store inventory dashboard were
+// two views of the same inventory_records table, so they live in one table
+// now — curation fields and sales signals beside stock quantity, stock-check
+// freshness, buyability, and the list/unlist controls for the same record.
 // Pushing to Medusa (plan §7) requires MEDUSA_STORE_ORIGIN and
 // MEDUSA_ADMIN_SECRET_KEY to be set (see lib/inventory/medusa-admin.ts); the
 // push button reports "not configured" clearly when they aren't.
@@ -100,9 +113,13 @@ export default async function ProductsPage() {
   }
 
   const now = Date.now();
-  const rows = await loadReviewQueueRows(db, { now });
+  const [reviewRows, inventoryRows] = await Promise.all([
+    loadReviewQueueRows(db, { now }),
+    loadInventoryRows(db, { now }),
+  ]);
+  const rows = mergeProductRows(reviewRows, inventoryRows, now);
 
-  const counts = rows.reduce<Record<string, number>>((acc, row) => {
+  const counts = reviewRows.reduce<Record<string, number>>((acc, row) => {
     acc[row.state] = (acc[row.state] ?? 0) + 1;
     return acc;
   }, {});
@@ -110,10 +127,12 @@ export default async function ProductsPage() {
   return (
     <main className="mx-auto max-w-[1400px] p-6 text-[#111111]">
       <div>
-        <h1 className="text-3xl font-bold">Products</h1>
+        <h1 className="text-3xl font-bold">Products &amp; inventory</h1>
         <p className="mt-1 text-sm text-[#5f5f59]">
-          Supplier intake → review → approval → Medusa draft → list, per docs/INVENTORY-MANAGER-PLAN.md.
-          Nothing here reaches Medusa or /shop without an explicit operator step at each stage.
+          One home for every product and its inventory record: supplier intake → review → approval →
+          Medusa draft → list, per docs/INVENTORY-MANAGER-PLAN.md. Stock quantity, stock-check
+          freshness, buyability, and the list/unlist controls act on the same record shown here.
+          Nothing reaches Medusa or /shop without an explicit operator step at each stage.
         </p>
         <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs uppercase tracking-[0.1em] text-[#8b8d8f]">
           {Object.entries(STATE_LABELS).map(([state, label]) =>
@@ -126,10 +145,12 @@ export default async function ProductsPage() {
         </p>
       </div>
 
+      <AdminProductAdd />
+
       {rows.length === 0 ? (
         <p className="mt-6 border border-[#deded7] bg-[#fafaf8] p-4 text-sm">
-          No inventory records yet. Run an importer (e.g. scripts/inventory-import.mjs for Petra) to pull
-          supplier rows into the review queue.
+          No inventory records yet. Add one with the form above, or run an importer (e.g.
+          scripts/inventory-import.mjs for Petra) to pull supplier rows in.
         </p>
       ) : (
         <div className="mt-6 overflow-x-auto border border-[#deded7] bg-white">
@@ -143,7 +164,9 @@ export default async function ProductsPage() {
                 <th className="p-2 text-right">MSRP / MAP</th>
                 <th className="p-2 text-right">Approved price</th>
                 <th className="p-2 text-right">Lead time</th>
-                <th className="p-2 text-right">Stock</th>
+                <th className="p-2 text-right">Stock / check</th>
+                <th className="p-2">Buyable</th>
+                <th className="p-2 text-right">Open orders</th>
                 <th className="p-2">Tags</th>
                 <th className="p-2 text-right">7d sales</th>
                 <th className="p-2 text-right">7d PnL</th>
@@ -152,9 +175,14 @@ export default async function ProductsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ededeb]">
-              {rows.map((row) => {
+              {rows.map((combined: CombinedProductRow) => {
+                const row = combined.review;
+                const inventory = combined.inventory;
                 const title = (row.gsTitle ?? "").trim() || row.sourceTitle;
                 const description = row.gsDescription ?? row.sourceDescription;
+                const blockers = inventory
+                  ? inventory.blockers.filter((b) => b !== "not_listed")
+                  : [];
                 return (
                   <tr key={row.gsId} className="align-top">
                     <td className="p-2">
@@ -188,11 +216,39 @@ export default async function ProductsPage() {
                       <span className="block text-xs text-[#8b8d8f]">{formatCents(row.mapCents)}</span>
                     </td>
                     <td className="p-2 text-right">{formatCents(row.approvedSellingPriceCents)}</td>
+                    <td className="p-2 text-right">{row.poEtaDate ?? "—"}</td>
                     <td className="p-2 text-right">
-                      {row.poEtaDate ?? "—"}
-                      {row.stale ? <span className="block text-xs text-[#b42318]">stock stale</span> : null}
+                      {row.qtyOnHand}
+                      <span
+                        className={`block text-xs ${
+                          combined.stockCheck === "expired"
+                            ? "font-medium text-[#b42318]"
+                            : combined.stockCheck === "aging"
+                              ? "font-medium text-[#7a4a00]"
+                              : "text-[#8b8d8f]"
+                        }`}
+                      >
+                        {STOCK_CHECK_LABELS[combined.stockCheck]} ·{" "}
+                        {combined.stockCheckAgeDays.toFixed(1)} d ago
+                      </span>
                     </td>
-                    <td className="p-2 text-right">{row.qtyOnHand}</td>
+                    <td className="p-2">
+                      {inventory ? (
+                        <>
+                          <span className={inventory.sellable ? "font-medium text-[#067647]" : ""}>
+                            {inventory.sellable ? "Buyable" : "Not buyable"}
+                          </span>
+                          {blockers.map((b) => (
+                            <span key={b} className="block text-xs text-[#5f5f59]">
+                              {INVENTORY_BLOCKER_LABELS[b]}
+                            </span>
+                          ))}
+                        </>
+                      ) : (
+                        <span className="text-xs text-[#8b8d8f]">After approval</span>
+                      )}
+                    </td>
+                    <td className="p-2 text-right">{inventory ? inventory.open_orders : "—"}</td>
                     <td className="p-2">
                       <TagBadges tags={row.signals.tags} />
                     </td>
@@ -203,12 +259,21 @@ export default async function ProductsPage() {
                     <td className="p-2 text-right">{formatCents(row.signals.pnlCents7d)}</td>
                     <td className="p-2 text-right">{formatCents(row.signals.pnlCentsAllTime)}</td>
                     <td className="p-2">
-                      <AdminReviewQueueActions
+                      <AdminProductActions
                         gsId={row.gsId}
                         title={title}
                         state={row.state}
                         dropshipEligible={row.dropshipEligible}
                         suggestedPriceCents={row.approvedSellingPriceCents ?? row.mapCents ?? row.msrpCents}
+                        canList={inventory ? canListNow(inventory) : false}
+                        openOrders={inventory ? inventory.open_orders : 0}
+                        gsTitle={row.gsTitle}
+                        gsDescription={row.gsDescription}
+                        category={row.category}
+                        dealerCostCents={row.dealerCostCents}
+                        msrpCents={row.msrpCents}
+                        mapCents={row.mapCents}
+                        qtyOnHand={row.qtyOnHand}
                       />
                     </td>
                   </tr>
@@ -240,8 +305,19 @@ export default async function ProductsPage() {
             <em> current</em> dealer cost. Not an accounting figure if cost has changed since a past sale.
           </li>
           <li>
-            Pushing to Medusa creates a <strong>draft</strong> product (never published, never public) and
-            records its id. Re-pushing updates the same draft — it never creates a second one.
+            <strong>Stock check</strong> — the last time stock was verified for the record. Past 5 days
+            it shows “Check getting old”; past 7 days checkout stops for the item. Saving an edit with
+            “I checked the stock just now” restamps it.
+          </li>
+          <li>
+            <strong>Delete</strong> — removes the record for good. It is refused while the record has
+            open orders; unlist instead. Order history is never deleted.
+          </li>
+          <li>
+            Pushing to Medusa (API action <code>push_to_medusa</code>) creates a <strong>draft</strong>{" "}
+            product (never published, never public) and records its id. Re-pushing updates the same
+            draft — it never creates a second one. Listing does not require it: List takes an approved
+            record straight to /shop once every buy gate passes.
           </li>
         </ul>
       </div>

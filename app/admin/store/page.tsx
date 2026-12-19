@@ -1,16 +1,13 @@
 import Link from "next/link";
 
 import { getRuntimeEnv } from "@/db";
-import { AdminInventoryActions } from "@/components/admin-inventory-actions";
 import type { D1Like } from "@/lib/license-pool";
 import {
-  INVENTORY_BLOCKER_LABELS,
   PAID_ORDER_WARN_MS,
   STOCK_CHECK_WARN_DAYS,
   listOrdersNeedingOwner,
   loadInventoryRows,
   loadSalesSummary,
-  type InventoryDashboardRow,
   type SalesBucket,
   type SalesTotal,
 } from "@/lib/admin-store-dashboard";
@@ -34,15 +31,6 @@ function formatWait(ms: number): string {
   return `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
-function formatDate(ms: number | null | undefined): string {
-  if (!ms) return "";
-  return new Date(ms).toLocaleString("en-US", {
-    timeZone: "America/New_York",
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
 function Stat({ label, total }: { label: string; total: SalesTotal }) {
   return (
     <div className="border border-[#deded7] bg-white p-4">
@@ -63,10 +51,6 @@ function SalesStrip({ bucket }: { bucket: SalesBucket }) {
       <Stat label="All time" total={bucket.allTime} />
     </div>
   );
-}
-
-function canListNow(row: InventoryDashboardRow): boolean {
-  return row.blockers.every((b) => b === "not_listed" || b === "external_link");
 }
 
 export default async function AdminStorePage() {
@@ -211,84 +195,20 @@ export default async function AdminStorePage() {
         )}
       </section>
 
-      {/* (c) Inventory */}
+      {/* (c) Inventory moved: the inventory table and its list/unlist
+          controls now live on /admin/products, combined with the product
+          records they belong to (one table, one set of controls). */}
       <section className="mt-8">
         <h2 className="text-xl font-semibold">Inventory</h2>
         <p className="mt-1 text-sm text-[#5f5f59]">
-          Approved, draft and listed items. Buyable means a shopper can check out now.
+          Inventory now lives with its products — stock, stock checks, buyability, and the list/unlist
+          controls are on the Products page, on the same record.
         </p>
-        {inventory.length === 0 ? (
-          <p className="mt-3 border border-[#deded7] bg-[#fafaf8] p-4 text-sm">No approved items yet.</p>
-        ) : (
-          <div className="mt-3 overflow-x-auto border border-[#deded7] bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#deded7] text-xs uppercase tracking-[0.12em] text-[#5f5f59]">
-                <tr>
-                  <th className="p-2">Item</th>
-                  <th className="p-2">SKU</th>
-                  <th className="p-2 text-right">Price</th>
-                  <th className="p-2 text-right">MAP</th>
-                  <th className="p-2 text-right">Stock</th>
-                  <th className="p-2 text-right">Open orders</th>
-                  <th className="p-2 text-right">Stock check</th>
-                  <th className="p-2">Status</th>
-                  <th className="p-2">Blockers</th>
-                  <th className="p-2" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ededeb]">
-                {inventory.map((row) => {
-                  const age = row.stock_check_age_days;
-                  const ageClass =
-                    age > STOCK_CHECK_WARN_DAYS ? "font-medium text-[#b42318]" : "text-[#111111]";
-                  const blockers = row.blockers.filter((b) => b !== "not_listed");
-                  return (
-                    <tr key={row.gs_id} className="align-top">
-                      <td className="p-2">{row.title}</td>
-                      <td className="p-2 text-xs text-[#5f5f59]">
-                        {row.source_provider} {row.source_sku}
-                      </td>
-                      <td className="p-2 text-right">{formatCents(row.approved_selling_price_cents)}</td>
-                      <td className="p-2 text-right">{formatCents(row.map_cents)}</td>
-                      <td className="p-2 text-right">{row.qty_on_hand}</td>
-                      <td className="p-2 text-right">{row.open_orders}</td>
-                      <td className={`p-2 text-right ${ageClass}`} title={formatDate(row.availability_checked_at)}>
-                        {age.toFixed(1)} d
-                        {age > DROPSHIP_STOCK_MAX_AGE_DAYS ? <span className="block text-xs">blocked</span> : null}
-                      </td>
-                      <td className="p-2">
-                        {row.state === "listed" ? "Listed" : row.state === "pushed_draft" ? "Draft" : "Approved"}
-                        <span
-                          className={`block text-xs ${row.sellable ? "text-[#067647]" : "text-[#5f5f59]"}`}
-                        >
-                          {row.sellable ? "Buyable" : "Not buyable"}
-                        </span>
-                      </td>
-                      <td className="p-2 text-xs">
-                        {blockers.length === 0
-                          ? "—"
-                          : blockers.map((b) => (
-                              <span key={b} className="block">
-                                {INVENTORY_BLOCKER_LABELS[b]}
-                              </span>
-                            ))}
-                      </td>
-                      <td className="p-2">
-                        <AdminInventoryActions
-                          gsId={row.gs_id}
-                          title={row.title}
-                          state={row.state}
-                          canList={canListNow(row)}
-                          openOrders={row.open_orders}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <p className="mt-3">
+          <Link href="/admin/products" className="text-sm font-medium underline">
+            Go to Products &amp; inventory →
+          </Link>
+        </p>
       </section>
     </main>
   );

@@ -142,13 +142,13 @@ export default function CartPage() {
                             <div className="flex items-start justify-between gap-4">
                               <div>
                                 <p className="text-sm font-medium">
-                                  {line.actionType === "dropship" ? (
-                                    <Link href={`/shop/${encodeURIComponent(line.productId)}`} className="hover:underline">
-                                      {line.name}
-                                    </Link>
-                                  ) : (
-                                    line.name
-                                  )}
+                                  {/* Every cart line names one exact product and
+                                      links back to its own product page, so the
+                                      buyer can re-confirm it before paying
+                                      (Robert's buy-flow rule, Dec 18, 2026). */}
+                                  <Link href={`/shop/${encodeURIComponent(line.productId)}`} className="hover:underline">
+                                    {line.name}
+                                  </Link>
                                 </p>
                                 <p className="mt-0.5 text-sm text-muted-foreground">{line.category}</p>
                               </div>
