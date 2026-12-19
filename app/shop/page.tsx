@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { StorefrontCatalog } from "../../components/storefront-catalog";
 import { getRuntimeEnv } from "../../db";

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { DropshipBuyButton } from "../../../components/dropship-buy-button";
 import { StickyBuyBar } from "../../../components/sticky-buy-bar";
