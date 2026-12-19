@@ -53,7 +53,6 @@ test("results carry the search contract shape", () => {
   assert.equal(first.url, "/shop");
   assert.equal(typeof first.description, "string");
 
-  const [quote] = searchCatalog("custom pc");
-  assert.equal(quote.id, "custom-pc-build");
-  assert.equal(quote.priceCents, null);
+  // The custom PC build was taken off the store (Rob, Dec 18, 2026).
+  assert.deepEqual(searchCatalog("custom pc"), []);
 });

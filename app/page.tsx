@@ -108,8 +108,6 @@ function SpecRow({ label, value }: { label: string; value: ReactNode }) {
 const SHORTLIST = [
   { rank: "01", name: "Black Voyage", kind: "Field test", href: "#black-voyage", pending: false },
   { rank: "02", name: "AirVault", kind: "Comparison", href: "#airvault", pending: false },
-  { rank: "03", name: "[ Value pick — TBD ]", kind: "Value pick", href: "#value-pick", pending: true },
-  { rank: "04", name: "[ Long term — TBD ]", kind: "Long term", href: "#long-term", pending: true },
 ];
 
 const CATEGORIES = [
