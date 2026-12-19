@@ -74,7 +74,7 @@ test("GET /store/checkout/success redirects to /shop/checkout/success keeping se
   });
 });
 
-test("GET /shop serves the catalog and both preserved mail forms", async (t) => {
+test("GET /shop serves the catalog and the preserved subscribe form", async (t) => {
   await withWorker(t, async (worker) => {
     const response = await fetchPath(worker, "/shop", {
       headers: { accept: "text/html" },
@@ -85,19 +85,35 @@ test("GET /shop serves the catalog and both preserved mail forms", async (t) => 
     const html = await response.text();
     // The canonical catalog surface.
     assert.match(html, /The clean catalog\./);
-    // The contact form that used to live on /store: heading, fields, and
-    // the Turnstile-free submit path to /api/contact.
-    assert.match(html, /Talk to Gearswipe/);
-    assert.match(html, /name="name"/);
-    assert.match(html, /name="subject"/);
-    assert.match(html, /name="message"/);
-    assert.match(html, /Send message/);
+    // The contact form moved to /contact (Gemini Clean Catalog transplant):
+    // it must not come back to the shop page.
+    assert.doesNotMatch(html, /Talk to Gearswipe/);
+    assert.doesNotMatch(html, /Send message/);
     // The subscribe form that used to live on /store: heading, email field,
     // and its Turnstile verification container.
     assert.match(html, /Get 100 points on join/);
     assert.match(html, /name="email"/);
     assert.match(html, /Bot verification/);
     assert.match(html, /Join now/);
+  });
+});
+
+test("GET /contact serves the preserved contact form", async (t) => {
+  await withWorker(t, async (worker) => {
+    const response = await fetchPath(worker, "/contact", {
+      headers: { accept: "text/html" },
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
+
+    const html = await response.text();
+    // The contact form that used to live on /store, then /shop: heading,
+    // fields, and the Turnstile-free submit path to /api/contact.
+    assert.match(html, /Talk to Gearswipe/);
+    assert.match(html, /name="name"/);
+    assert.match(html, /name="subject"/);
+    assert.match(html, /name="message"/);
+    assert.match(html, /Send message/);
   });
 });
 
